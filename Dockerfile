@@ -12,16 +12,19 @@ COPY packages/server/package.json ./packages/server/
 COPY packages/web/package.json ./packages/web/
 RUN npm ci --no-audit --no-fund
 
-# Copy workspace sources and build all packages
+# Copy workspace sources, committed precomputed fallback JSONs, and scripts
 COPY packages ./packages
+COPY precomputed ./precomputed
 COPY scripts ./scripts
 RUN npm run build
 
-# Fetch full Git histories for demo targets and pre-generate analyses during build
-RUN node scripts/fetch-demo-targets.mjs && \
-    mkdir -p /app/precomputed && \
-    node packages/cli/dist/cli.js analyze /app/demo-targets/express --out /app/precomputed/express.json && \
-    node packages/cli/dist/cli.js analyze /app/demo-targets/hono --out /app/precomputed/hono.json
+# Fetch pinned full Git histories and regenerate analyses; if offline/blocked,
+# keep the committed precomputed/*.json fallback so the image starts immediately.
+RUN (node scripts/fetch-demo-targets.mjs && \
+     mkdir -p /app/precomputed && \
+     node packages/cli/dist/cli.js analyze /app/demo-targets/express --out /app/precomputed/express.json && \
+     node packages/cli/dist/cli.js analyze /app/demo-targets/hono --out /app/precomputed/hono.json) || \
+    echo "[docker] Offline or clone failed; falling back to committed precomputed/*.json analyses."
 
 ENV NODE_ENV=production
 ENV PORT=3000

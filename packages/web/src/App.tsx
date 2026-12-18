@@ -4,53 +4,22 @@ import type {
   Evidence,
   Finding
 } from "@code-archaeologist/engine/types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   analyzeLocalRepo,
   fetchAnalyses,
   fetchAnalysis,
-  getReportDownloadUrl,
   searchAnalysisCodebase,
   type AnalysisSummaryItem
 } from "./api.js";
+import { AppHeader } from "./components/AppHeader.js";
 import {
   DependencyGraphView,
   type GraphNodeSelection
 } from "./components/DependencyGraphView.js";
-import { FindingsPanel } from "./components/FindingsPanel.js";
-import { InvestigatePanel } from "./components/InvestigatePanel.js";
 import { OverviewPanel } from "./components/OverviewPanel.js";
-
-const SPLIT_STORAGE_KEY = "ca-right-split-pct";
-const DEFAULT_SPLIT_PCT = 40;
-const MIN_SPLIT_PCT = 24;
-const MAX_SPLIT_PCT = 70;
-
-function readSavedSplitPct(): number {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) {
-      return DEFAULT_SPLIT_PCT;
-    }
-    const raw = window.localStorage.getItem(SPLIT_STORAGE_KEY);
-    const num = raw ? Number(raw) : NaN;
-    if (Number.isFinite(num) && num >= MIN_SPLIT_PCT && num <= MAX_SPLIT_PCT) {
-      return Math.round(num);
-    }
-  } catch {
-    // Ignore storage quota or sandbox access errors.
-  }
-  return DEFAULT_SPLIT_PCT;
-}
-
-function saveSplitPct(pct: number): void {
-  try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      window.localStorage.setItem(SPLIT_STORAGE_KEY, String(pct));
-    }
-  } catch {
-    // Ignore storage errors.
-  }
-}
+import { RightSplitPane } from "./components/RightSplitPane.js";
+import { StartHereStrip } from "./components/StartHereStrip.js";
 
 function extractFindingFiles(finding: Finding): string[] {
   const files = new Set<string>();
@@ -131,12 +100,6 @@ export function App() {
   const [localRepoInput, setLocalRepoInput] = useState<string>("");
   const [analyzingRepo, setAnalyzingRepo] = useState<boolean>(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
-
-  const [rightSplitPct, setRightSplitPct] = useState<number>(() =>
-    readSavedSplitPct()
-  );
-  const rightPaneRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef<boolean>(false);
 
   const applyEvidenceTarget = useCallback((ev: Evidence | undefined) => {
     if (!ev) {
@@ -227,38 +190,6 @@ export function App() {
       cancelled = true;
     };
   }, [loadAnalysisById]);
-
-  useEffect(() => {
-    const onMouseMove = (evt: MouseEvent) => {
-      if (!draggingRef.current || !rightPaneRef.current) {
-        return;
-      }
-      const rect = rightPaneRef.current.getBoundingClientRect();
-      if (rect.height <= 0) {
-        return;
-      }
-      const pct = ((evt.clientY - rect.top) / rect.height) * 100;
-      const clamped = Math.round(
-        Math.max(MIN_SPLIT_PCT, Math.min(MAX_SPLIT_PCT, pct))
-      );
-      setRightSplitPct(clamped);
-    };
-    const onMouseUp = () => {
-      if (draggingRef.current) {
-        draggingRef.current = false;
-        setRightSplitPct((curr) => {
-          saveSplitPct(curr);
-          return curr;
-        });
-      }
-    };
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
-    };
-  }, []);
 
   const handleAnalyzeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -482,108 +413,26 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-[13px] text-slate-100">
-      {/* Compact Header */}
-      <header className="shrink-0 border-b border-slate-800 bg-slate-900/90 px-4 py-1.5">
-        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-sm font-bold tracking-tight text-sky-300">
-              Code Archaeologist
-            </h1>
-            <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-xs text-sky-200">
-              Evidence-First JS/TS Analysis
-            </span>
-          </div>
+      <AppHeader
+        summaries={summaries}
+        activeId={activeId}
+        onSelectRepo={(id) => void loadAnalysisById(id)}
+        showAnalyzeBox={showAnalyzeBox}
+        onToggleAnalyzeBox={() => {
+          setShowAnalyzeBox((v) => !v);
+          setAnalyzeError(null);
+        }}
+        localRepoInput={localRepoInput}
+        analyzingRepo={analyzingRepo}
+        analyzeError={analyzeError}
+        onChangeRepoInput={setLocalRepoInput}
+        onSubmitAnalyze={handleAnalyzeSubmit}
+        onCloseAnalyze={() => {
+          setShowAnalyzeBox(false);
+          setAnalyzeError(null);
+        }}
+      />
 
-          <div className="flex flex-wrap items-center gap-2 text-[13px]">
-            <select
-              aria-label="Select repository analysis"
-              value={activeId}
-              onChange={(e) => void loadAnalysisById(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-100"
-            >
-              {summaries.length === 0 && <option value="">No analyses loaded</option>}
-              {summaries.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.repoName} ({s.stats.totalFiles} files, {s.stats.totalFindings} findings)
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowAnalyzeBox((v) => !v);
-                setAnalyzeError(null);
-              }}
-              className="rounded border border-sky-500/50 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-500/25"
-            >
-              + Analyze Local Repo
-            </button>
-
-            {activeId && (
-              <>
-                <a
-                  href={getReportDownloadUrl(activeId, "markdown")}
-                  download
-                  className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-100 hover:bg-slate-700"
-                >
-                  Export Markdown
-                </a>
-                <a
-                  href={getReportDownloadUrl(activeId, "html")}
-                  download
-                  className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-100 hover:bg-slate-700"
-                >
-                  Export HTML
-                </a>
-              </>
-            )}
-          </div>
-        </div>
-
-        {showAnalyzeBox && (
-          <div className="mx-auto mt-2 max-w-[1800px] space-y-1.5 rounded border border-slate-800 bg-slate-950 p-2">
-            <form onSubmit={handleAnalyzeSubmit} className="flex items-center gap-2">
-              <input
-                type="text"
-                aria-label="Local repository path"
-                value={localRepoInput}
-                onChange={(e) => setLocalRepoInput(e.target.value)}
-                placeholder="Enter local repository folder path (e.g. demo-targets/express)..."
-                className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-[13px] text-slate-100 placeholder:text-slate-400"
-              />
-              <button
-                type="submit"
-                disabled={analyzingRepo}
-                className="rounded bg-sky-600 px-3 py-1 text-[13px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-              >
-                {analyzingRepo ? "Analyzing..." : "Run Analysis"}
-              </button>
-              <button
-                type="button"
-                aria-label="Close analyze dialog"
-                onClick={() => {
-                  setShowAnalyzeBox(false);
-                  setAnalyzeError(null);
-                }}
-                className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-            </form>
-            {analyzeError && (
-              <div
-                role="alert"
-                className="rounded border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs text-rose-200"
-              >
-                {analyzeError}
-              </div>
-            )}
-          </div>
-        )}
-      </header>
-
-      {/* Error Banner */}
       {error && (
         <div
           role="alert"
@@ -600,7 +449,6 @@ export function App() {
         </div>
       )}
 
-      {/* Main Content */}
       {loading ? (
         <div className="flex flex-1 items-center justify-center text-sm text-slate-300">
           Loading repository analysis...
@@ -618,87 +466,19 @@ export function App() {
         </div>
       ) : (
         <main className="mx-auto flex min-h-0 w-full max-w-[1800px] flex-1 flex-col gap-2 overflow-hidden p-2">
-          {/* Start here + Compact KPI Strip */}
-          <section
-            aria-label="Start here and summary metrics"
-            className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-1.5"
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[13px] font-semibold text-slate-200">
-                Start here:
-              </span>
-              {startHere?.topHotspot && (
-                <button
-                  type="button"
-                  onClick={() => handleFocusFinding(startHere.topHotspot!)}
-                  className="rounded border border-orange-500/40 bg-orange-500/15 px-2 py-0.5 text-xs font-medium text-orange-200 hover:bg-orange-500/25"
-                >
-                  Top Hotspot
-                </button>
-              )}
-              {startHere?.runtimeCycle && (
-                <button
-                  type="button"
-                  onClick={() => handleFocusFinding(startHere.runtimeCycle!)}
-                  className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
-                >
-                  Runtime Cycle
-                </button>
-              )}
-              {startHere?.hiddenCoupling && (
-                <button
-                  type="button"
-                  onClick={() => handleFocusFinding(startHere.hiddenCoupling!)}
-                  className="rounded border border-purple-500/40 bg-purple-500/15 px-2 py-0.5 text-xs font-medium text-purple-200 hover:bg-purple-500/25"
-                >
-                  Hidden Coupling
-                </button>
-              )}
-              {startHere?.hotspotFile && (
-                <button
-                  type="button"
-                  onClick={handleStartImpactCheck}
-                  className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25"
-                >
-                  Impact: {startHere.hotspotFile.split("/").slice(-1)[0]}
-                </button>
-              )}
-            </div>
+          <StartHereStrip
+            analysis={analysis}
+            confirmedCount={confidenceCounts.confirmed}
+            possibleCount={confidenceCounts.possible}
+            topHotspot={startHere?.topHotspot ?? null}
+            runtimeCycle={startHere?.runtimeCycle ?? null}
+            hiddenCoupling={startHere?.hiddenCoupling ?? null}
+            hotspotFile={startHere?.hotspotFile ?? null}
+            onFocusFinding={(f) => handleFocusFinding(f)}
+            onStartImpactCheck={handleStartImpactCheck}
+          />
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-200">
-              <span>
-                Files: <strong className="text-slate-100">{analysis.stats.totalFiles}</strong>
-              </span>
-              <span>
-                Edges (I/C):{" "}
-                <strong className="text-slate-100">
-                  {analysis.stats.totalImportEdges}/{analysis.stats.totalCallEdges}
-                </strong>
-              </span>
-              <span>
-                Confirmed:{" "}
-                <strong className="text-emerald-300">{confidenceCounts.confirmed}</strong>
-              </span>
-              <span>
-                Possible:{" "}
-                <strong className="text-amber-300">{confidenceCounts.possible}</strong>
-              </span>
-              <span>
-                Cycles (RT/Type):{" "}
-                <strong className="text-rose-300">
-                  {analysis.stats.runtimeCycleSccs}/{analysis.stats.typeOnlyCycleSccs}
-                </strong>
-              </span>
-              <span>
-                Warnings:{" "}
-                <strong className="text-slate-100">{analysis.stats.totalWarnings}</strong>
-              </span>
-            </div>
-          </section>
-
-          {/* Split Explorer */}
           <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden lg:grid-cols-12">
-            {/* Left Pane: Graph / Overview (>= 55% height & 7/12 width) */}
             <section className="flex min-h-0 flex-col gap-1.5 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/40 p-2 lg:col-span-7">
               <div className="flex shrink-0 items-center justify-between border-b border-slate-800 pb-1.5 text-[13px]">
                 <div className="flex items-center gap-1.5">
@@ -749,217 +529,38 @@ export function App() {
               </div>
             </section>
 
-            {/* Right Pane: Evidence Split View with Draggable Divider */}
-            <section
-              ref={rightPaneRef}
-              className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/40 p-2 lg:col-span-5"
-            >
-              {/* Top Section: Findings / Ask Codebase (Scroll #1) */}
-              <div
-                style={{ height: `${rightSplitPct}%` }}
-                className="flex min-h-0 shrink-0 flex-col gap-1.5 overflow-hidden pb-1"
-              >
-                <div className="flex shrink-0 items-center justify-between border-b border-slate-800 pb-1 text-[13px]">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setTopRightMode("findings")}
-                      className={`rounded px-2.5 py-0.5 font-medium ${
-                        topRightMode === "findings"
-                          ? "border border-sky-500/50 bg-sky-500/20 text-sky-200"
-                          : "text-slate-300 hover:text-slate-100"
-                      }`}
-                    >
-                      Findings ({analysis.findings.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTopRightMode("ask")}
-                      className={`rounded px-2.5 py-0.5 font-medium ${
-                        topRightMode === "ask"
-                          ? "border border-sky-500/50 bg-sky-500/20 text-sky-200"
-                          : "text-slate-300 hover:text-slate-100"
-                      }`}
-                    >
-                      Ask Codebase
-                    </button>
-                  </div>
-                  {(focusedFiles.length > 0 || selectedFolder) && (
-                    <button
-                      type="button"
-                      onClick={handleClearGraphSelection}
-                      className="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-200 hover:bg-slate-800"
-                    >
-                      Reset Graph Focus
-                    </button>
-                  )}
-                </div>
-
-                <div className="min-h-0 flex-1 overflow-hidden">
-                  {topRightMode === "findings" ? (
-                    <FindingsPanel
-                      findings={analysis.findings}
-                      selectedFindingId={selectedFindingId}
-                      selectedEvidenceIndex={selectedEvidenceIndex}
-                      nodeFilter={graphNodeFilter}
-                      onClearNodeFilter={handleClearGraphSelection}
-                      onSelectFinding={(f) => handleFocusFinding(f)}
-                      onSelectEvidence={handleSelectEvidence}
-                    />
-                  ) : (
-                    <div className="flex h-full min-h-0 flex-col gap-2 text-[13px]">
-                      <form onSubmit={handleAskSubmit} className="flex shrink-0 gap-2">
-                        <input
-                          type="search"
-                          aria-label="Ask codebase search"
-                          value={askQuery}
-                          onChange={(e) => setAskQuery(e.target.value)}
-                          placeholder="Search symbols, files, cycles, hotspots..."
-                          className="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-100 placeholder:text-slate-400"
-                        />
-                        <button
-                          type="submit"
-                          disabled={askLoading}
-                          className="rounded bg-sky-600 px-3 py-1 font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                        >
-                          {askLoading ? "Searching..." : "Search"}
-                        </button>
-                      </form>
-                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-                        {!askResult ? (
-                          <div className="rounded border border-slate-800 bg-slate-900/50 p-3 text-slate-300">
-                            Enter a symbol, file path, or keyword (e.g.{" "}
-                            <code>context</code>, <code>router</code>,{" "}
-                            <code>cycle</code>) to retrieve ranked graph &amp;
-                            finding evidence.
-                          </div>
-                        ) : askResult.hits.length === 0 ? (
-                          <div className="rounded border border-slate-800 bg-slate-900/50 p-3 text-slate-300">
-                            No evidence matched &ldquo;{askResult.query}&rdquo;.
-                          </div>
-                        ) : (
-                          askResult.hits.map((hit) => (
-                            <div
-                              key={hit.id}
-                              className="rounded border border-slate-800 bg-slate-900/60 p-2.5"
-                            >
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-xs font-bold uppercase ${
-                                    hit.confidence === "confirmed"
-                                      ? "bg-emerald-500/15 text-emerald-300"
-                                      : "bg-amber-500/15 text-amber-300"
-                                  }`}
-                                >
-                                  {hit.confidence}
-                                </span>
-                                <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-200">
-                                  {hit.kind}
-                                </span>
-                                <span className="font-medium text-slate-100">
-                                  {hit.title}
-                                </span>
-                              </div>
-                              <p className="mt-1 text-xs text-slate-300">
-                                {hit.subtitle} — {hit.confidenceReason}
-                              </p>
-                              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                {hit.evidence.map((ev, idx) =>
-                                  ev.source === "code" ? (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      onClick={() => {
-                                        setSelectedFindingId(null);
-                                        setFocusedFiles([ev.file]);
-                                        setFocusRequestId((n) => n + 1);
-                                        handleJumpToCode(
-                                          ev.file,
-                                          ev.startLine,
-                                          ev.endLine
-                                        );
-                                      }}
-                                      className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-xs text-sky-200 hover:bg-sky-500/20"
-                                    >
-                                      CODE {ev.file}:{ev.startLine}
-                                    </button>
-                                  ) : ev.source === "git" ? (
-                                    <span
-                                      key={idx}
-                                      className="rounded border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-xs text-purple-200"
-                                    >
-                                      GIT: {ev.summary}
-                                    </span>
-                                  ) : (
-                                    <span
-                                      key={idx}
-                                      className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs text-slate-200"
-                                    >
-                                      METRIC {ev.name}={ev.value}
-                                    </span>
-                                  )
-                                )}
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Draggable horizontal divider (size saved in localStorage) */}
-              <div
-                role="separator"
-                tabIndex={0}
-                aria-orientation="horizontal"
-                aria-label="Resize findings and code panes"
-                aria-valuemin={MIN_SPLIT_PCT}
-                aria-valuemax={MAX_SPLIT_PCT}
-                aria-valuenow={rightSplitPct}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  draggingRef.current = true;
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowUp") {
-                    setRightSplitPct((p) => {
-                      const next = Math.max(MIN_SPLIT_PCT, p - 4);
-                      saveSplitPct(next);
-                      return next;
-                    });
-                  } else if (e.key === "ArrowDown") {
-                    setRightSplitPct((p) => {
-                      const next = Math.min(MAX_SPLIT_PCT, p + 4);
-                      saveSplitPct(next);
-                      return next;
-                    });
-                  }
-                }}
-                className="group my-0.5 flex h-2 shrink-0 cursor-row-resize items-center justify-center rounded border-y border-slate-800/80 bg-slate-900/70 hover:border-sky-500/60 hover:bg-slate-800"
-                title="Drag to resize findings and code panes"
-              >
-                <span className="h-0.5 w-10 rounded-full bg-slate-600 group-hover:bg-sky-400" />
-              </div>
-
-              {/* Bottom Section: Evidence & Investigate Split (Monaco Scroll #2) */}
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-1">
-                <InvestigatePanel
-                  analysisId={activeId}
-                  analysis={analysis}
-                  selectedFile={selectedFile}
-                  selectedFinding={selectedFinding}
-                  selectedEvidenceIndex={selectedEvidenceIndex}
-                  highlightStart={highlightStart}
-                  highlightEnd={highlightEnd}
-                  activeTab={investigateTab}
-                  onChangeTab={setInvestigateTab}
-                  onJumpToCode={handleJumpToCode}
-                  onStepEvidence={handleStepEvidence}
-                />
-              </div>
-            </section>
+            <RightSplitPane
+              analysisId={activeId}
+              analysis={analysis}
+              topRightMode={topRightMode}
+              onChangeTopMode={setTopRightMode}
+              hasGraphFocus={focusedFiles.length > 0 || Boolean(selectedFolder)}
+              onResetGraphFocus={handleClearGraphSelection}
+              selectedFinding={selectedFinding}
+              selectedFindingId={selectedFindingId}
+              selectedEvidenceIndex={selectedEvidenceIndex}
+              nodeFilter={graphNodeFilter}
+              onFocusFinding={(f) => handleFocusFinding(f)}
+              onSelectEvidence={handleSelectEvidence}
+              askQuery={askQuery}
+              onChangeAskQuery={setAskQuery}
+              onSubmitAsk={handleAskSubmit}
+              askLoading={askLoading}
+              askResult={askResult}
+              onJumpAskEvidence={(file, startLine, endLine) => {
+                setSelectedFindingId(null);
+                setFocusedFiles([file]);
+                setFocusRequestId((n) => n + 1);
+                handleJumpToCode(file, startLine, endLine);
+              }}
+              selectedFile={selectedFile}
+              highlightStart={highlightStart}
+              highlightEnd={highlightEnd}
+              investigateTab={investigateTab}
+              onChangeInvestigateTab={setInvestigateTab}
+              onJumpToCode={handleJumpToCode}
+              onStepEvidence={handleStepEvidence}
+            />
           </div>
         </main>
       )}

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,6 +12,8 @@ import {
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const FIXED_TIMESTAMP = "2026-01-01T00:00:00.000Z";
+const PINNED_EXPRESS_COMMIT = "43fca52d28a422c8be48fd489cbd4f2d6152bab6";
+const PINNED_HONO_COMMIT = "aa9467bcdbb4fc82e2b94c12d6d7cf2692c432d6";
 
 const expressDir = resolve(REPO_ROOT, "demo-targets/express");
 const honoDir = resolve(REPO_ROOT, "demo-targets/hono");
@@ -20,6 +23,11 @@ describe("full demo targets integration and invariants (test:full)", () => {
     "runs full analysis, git mining, impact, determinism, and invariants on demo-targets/express",
     { timeout: 45_000 },
     () => {
+      const head = execFileSync("git", ["-C", expressDir, "rev-parse", "HEAD"], {
+        encoding: "utf8"
+      }).trim();
+      expect(head).toBe(PINNED_EXPRESS_COMMIT);
+
       const scan = scanRepository(expressDir);
       expect(scan.files).toHaveLength(142);
       const parsed = scan.files.map((f) => parseSourceFile(f).parsed);
@@ -48,6 +56,11 @@ describe("full demo targets integration and invariants (test:full)", () => {
     "runs full analysis, git mining, impact, determinism, and invariants on demo-targets/hono",
     { timeout: 180_000 },
     () => {
+      const head = execFileSync("git", ["-C", honoDir, "rev-parse", "HEAD"], {
+        encoding: "utf8"
+      }).trim();
+      expect(head).toBe(PINNED_HONO_COMMIT);
+
       const run1 = analyzeRepository(honoDir, { analyzedAt: FIXED_TIMESTAMP });
       const run2 = analyzeRepository(honoDir, { analyzedAt: FIXED_TIMESTAMP });
       expect(run1).toEqual(run2);

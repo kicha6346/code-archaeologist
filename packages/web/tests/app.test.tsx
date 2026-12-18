@@ -22,11 +22,19 @@ describe("web UI smoke test (Phase E + UI polish)", () => {
     const webSources = [
       "packages/web/src/App.tsx",
       "packages/web/src/api.ts",
+      "packages/web/src/components/AnalyzeRepoDialog.tsx",
+      "packages/web/src/components/AppHeader.tsx",
+      "packages/web/src/components/AskCodebasePanel.tsx",
       "packages/web/src/components/DependencyGraphView.tsx",
-      "packages/web/src/components/graph-layout.ts",
       "packages/web/src/components/FindingsPanel.tsx",
+      "packages/web/src/components/GraphToolbar.tsx",
+      "packages/web/src/components/GraphTooltip.tsx",
       "packages/web/src/components/InvestigatePanel.tsx",
-      "packages/web/src/components/OverviewPanel.tsx"
+      "packages/web/src/components/OverviewPanel.tsx",
+      "packages/web/src/components/RightSplitPane.tsx",
+      "packages/web/src/components/StartHereStrip.tsx",
+      "packages/web/src/components/graph-layout.ts",
+      "packages/web/src/components/graph-styles.ts"
     ];
     for (const rel of webSources) {
       const src = readFileSync(resolve(REPO_ROOT, rel), "utf8");
