@@ -1,5 +1,7 @@
-import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   analyzeRepositoryStatic,
   createFinding,
@@ -9,6 +11,16 @@ import {
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const FIXED_TIMESTAMP = "2026-01-01T00:00:00.000Z";
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
 
 describe("evidence model and static findings (Phase C)", () => {
   it("makes it impossible to create a Finding without valid evidence", () => {
@@ -102,6 +114,9 @@ describe("evidence model and static findings (Phase C)", () => {
       id: "high-complexity:src/complex.ts",
       confidence: "confirmed"
     });
+    expect(complexityFindings[0]?.claim).toContain(
+      "most complex function: complexBrancher, lines 1-24"
+    );
     expect(complexityFindings[0]?.evidence[0]).toMatchObject({
       source: "metric",
       file: "src/complex.ts",
@@ -111,5 +126,45 @@ describe("evidence model and static findings (Phase C)", () => {
     });
     // Raw complexity metric is kept on every FileNode in the data.
     expect(run1.files.every((f) => f.complexity >= 1)).toBe(true);
+  });
+
+  it("counts self exports.<prop> reads and require() namespace property reads as references", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ca-cjs-self-"));
+    tempDirs.push(dir);
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "cjs-self", main: "./index.js" }),
+      "utf8"
+    );
+    writeFileSync(
+      join(dir, "index.js"),
+      [
+        "const utils = require('./utils');",
+        "module.exports = function main(v) {",
+        "  return utils.etag(v) + utils.compileETag(v);",
+        "};"
+      ].join("\n"),
+      "utf8"
+    );
+    writeFileSync(
+      join(dir, "utils.js"),
+      [
+        "exports.etag = function etag(v) { return String(v); };",
+        "exports.wetag = function wetag(v) { return 'W/' + String(v); };",
+        "exports.unusedProp = function unusedProp() { return 0; };",
+        "exports.compileETag = function compileETag(kind) {",
+        "  return kind === 'weak' ? exports.wetag : exports.etag;",
+        "};"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const res = analyzeRepositoryStatic(dir, { analyzedAt: FIXED_TIMESTAMP });
+    const unusedIds = res.findings
+      .filter((f) => f.kind === "unused-export")
+      .map((f) => f.id);
+    // etag (used via utils.etag and exports.etag) and wetag (used via exports.wetag) are NOT unused;
+    // unusedProp IS unreferenced.
+    expect(unusedIds).toEqual(["unused-export:utils.js#unusedProp@3"]);
   });
 });

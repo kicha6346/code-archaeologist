@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
-import { parseSourceFile } from "./parser.js";
+import { computeAstBranchComplexity, parseSourceFile } from "./parser.js";
 import {
   createModuleResolver,
   loadPackageEntryConfig,
@@ -457,16 +457,105 @@ function collectBindingsAndImportRefs(
     }
   });
 
-  // Walk AST to collect property reads on imported namespace/CJS aliases (e.g. `utils.etag`, `mod.foo`)
-  // and bare `require('./x').foo` / `module.exports = require('./x')`.
+  // Walk AST to collect:
+  // 1) property reads on imported namespace/CJS aliases (e.g. `utils.etag`)
+  // 2) property reads on this file's own `exports.<prop>` / `module.exports.<prop>` (e.g. `fn = exports.wetag` in compileETag)
+  // 3) inline `require('./x').prop` calls and `module.exports = require('./x')` forwarding
+  const selfExportReads = new Set<string>();
+  const cjsSelfAliases = new Set<string>();
+
   function scanPropertyReads(node: ts.Node): void {
-    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
-      const alias = node.expression.text;
-      const propSet = accessedPropsByAlias.get(alias);
-      if (propSet) {
-        propSet.add(node.name.text);
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      // Detect `var app = exports = module.exports = {}` or `var x = require('./y')` anywhere in file
+      let cur: ts.Expression = node.initializer;
+      while (
+        ts.isBinaryExpression(cur) &&
+        cur.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ) {
+        if (
+          ts.isPropertyAccessExpression(cur.left) &&
+          ts.isIdentifier(cur.left.expression) &&
+          cur.left.expression.text === "module" &&
+          cur.left.name.text === "exports"
+        ) {
+          cjsSelfAliases.add(node.name.text);
+        }
+        cur = cur.right;
+      }
+      if (
+        !ts.isSourceFile(node.parent.parent.parent) &&
+        ts.isCallExpression(node.initializer) &&
+        ts.isIdentifier(node.initializer.expression) &&
+        node.initializer.expression.text === "require" &&
+        node.initializer.arguments[0] &&
+        ts.isStringLiteralLike(node.initializer.arguments[0])
+      ) {
+        const outcome = resolveImport(fromFile, node.initializer.arguments[0].text);
+        if (outcome.resolved) {
+          const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+          const ref: ImportReferenceRecord = {
+            fromFile,
+            toFile: outcome.targetFile,
+            importedNames: ["default"],
+            isTypeOnly: false,
+            isNamespaceLike: true,
+            accessedProperties: [],
+            line
+          };
+          namespaceBindings.set(node.name.text, outcome.targetFile);
+          addAliasTracking(node.name.text, ref);
+          importRefs.push(ref);
+        }
       }
     }
+
+    if (ts.isPropertyAccessExpression(node)) {
+      const parent = node.parent;
+      const isAssignmentTarget =
+        parent &&
+        ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        parent.left === node;
+
+      if (ts.isIdentifier(node.expression)) {
+        const baseName = node.expression.text;
+        const propSet = accessedPropsByAlias.get(baseName);
+        if (propSet) {
+          propSet.add(node.name.text);
+        }
+        if (!isAssignmentTarget && (baseName === "exports" || cjsSelfAliases.has(baseName))) {
+          selfExportReads.add(node.name.text);
+        }
+      } else if (
+        !isAssignmentTarget &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === "module" &&
+        node.expression.name.text === "exports"
+      ) {
+        selfExportReads.add(node.name.text);
+      } else if (
+        ts.isCallExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === "require" &&
+        node.expression.arguments[0] &&
+        ts.isStringLiteralLike(node.expression.arguments[0])
+      ) {
+        const outcome = resolveImport(fromFile, node.expression.arguments[0].text);
+        if (outcome.resolved) {
+          importRefs.push({
+            fromFile,
+            toFile: outcome.targetFile,
+            importedNames: [node.name.text],
+            isTypeOnly: false,
+            isNamespaceLike: false,
+            accessedProperties: [node.name.text],
+            line: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
+          });
+        }
+      }
+    }
+
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
@@ -475,7 +564,9 @@ function collectBindingsAndImportRefs(
       node.left.expression.text === "module" &&
       node.left.name.text === "exports"
     ) {
-      if (
+      if (ts.isIdentifier(node.right)) {
+        cjsSelfAliases.add(node.right.text);
+      } else if (
         ts.isCallExpression(node.right) &&
         ts.isIdentifier(node.right.expression) &&
         node.right.expression.text === "require" &&
@@ -499,6 +590,18 @@ function collectBindingsAndImportRefs(
     ts.forEachChild(node, scanPropertyReads);
   }
   ts.forEachChild(sourceFile, scanPropertyReads);
+
+  if (selfExportReads.size > 0) {
+    importRefs.push({
+      fromFile,
+      toFile: fromFile,
+      importedNames: [...selfExportReads].sort(compareStringsDeterministic),
+      isTypeOnly: false,
+      isNamespaceLike: false,
+      accessedProperties: [...selfExportReads].sort(compareStringsDeterministic),
+      line: 1
+    });
+  }
 
   for (const [alias, propSet] of accessedPropsByAlias.entries()) {
     const ref = localAliasToTargetRef.get(alias);
@@ -1019,10 +1122,39 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
     pkgConfig
   );
 
-  // Build symbols per file deterministically
+  // Build symbols per file deterministically (attaching per-symbol AST branch complexity)
   const symbols: SymbolNode[] = [];
   const symbolsByFile = new Map<string, SymbolNode[]>();
-  for (const pf of parsedFiles) {
+  for (let i = 0; i < parsedFiles.length; i += 1) {
+    const pf = parsedFiles[i]!;
+    const scanned = scan.files[i]!;
+    const sf = ts.createSourceFile(
+      pf.path,
+      scanned.content,
+      ts.ScriptTarget.Latest,
+      true,
+      toScriptKind(pf.language)
+    );
+    const complexityByStartLine = new Map<number, number>();
+    const collectSymbolComplexities = (node: ts.Node): void => {
+      if (
+        ts.isFunctionDeclaration(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isArrowFunction(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isClassDeclaration(node)
+      ) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+        const c = computeAstBranchComplexity(node);
+        complexityByStartLine.set(
+          line,
+          Math.max(complexityByStartLine.get(line) ?? 1, c)
+        );
+      }
+      ts.forEachChild(node, collectSymbolComplexities);
+    };
+    ts.forEachChild(sf, collectSymbolComplexities);
+
     const fileSyms: SymbolNode[] = pf.symbols
       .map((s) => ({
         id: `${pf.path}#${s.name}@${s.startLine}`,
@@ -1031,7 +1163,8 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
         kind: s.kind,
         startLine: s.startLine,
         endLine: s.endLine,
-        exported: s.exported
+        exported: s.exported,
+        complexity: complexityByStartLine.get(s.startLine) ?? 1
       }))
       .sort(
         (a, b) =>

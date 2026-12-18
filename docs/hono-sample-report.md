@@ -13,8 +13,8 @@
 | Extracted symbols | 996 |
 | Resolved import edges | 1164 |
 | Resolved call edges | 11556 |
-| Unresolved calls (external/built-in) | 9078 |
-| Unresolved calls (dynamic/unresolved) | 23989 |
+| Unresolved calls (external/built-in) | 9223 |
+| Unresolved calls (dynamic/unresolved) | 23844 |
 | Unresolved imports | 157 |
 | Excluded package-entry exports | 489 |
 | Runtime cycle SCCs | 3 |
@@ -114,145 +114,145 @@ _Non-sibling cross-module pairs are ranked ahead of `sibling-pattern` parallel i
 
 ### Hotspots (Churn × Complexity) (20)
 
-#### [CONFIRMED] Hotspot: src/jsx/dom/render.ts ranks in the top 10% by churn x complexity (score=482723, churn=2003, complexity=241, commits=52)
+#### [CONFIRMED] Hotspot: src/jsx/dom/render.ts ranks in the top 10% by churn x complexity (score=482723, churn=2003, complexity=241, commits=52; most complex function: build, lines 605-823, fnComplexity=83)
 - **ID:** `hotspot:src/jsx/dom/render.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 52 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/jsx/dom/render.ts) `churn-x-complexity-top-10pct` = `482723` (threshold: `26200`)
 - **[git]** (src/jsx/dom/render.ts) 52 commits, churn=2003 (+1494/-509), 9 authors (commits: `1821a1c1`, `6a87bbf6`, `6dc11ed0`, `bfdc9723`, `c49a32dd`)
-- **[code]** `src/jsx/dom/render.ts:605-609` — `export const build = (context: Context, node: NodeObject, children?: Child[]): void => { ⏎   const buildWithPreviousChildren = !children && `
+- **[code]** `src/jsx/dom/render.ts:605-823` — `export const build = (context: Context, node: NodeObject, children?: Child[]): void => { ⏎   const buildWithPreviousChildren = !children && `
 
-#### [CONFIRMED] Hotspot: src/context.ts ranks in the top 10% by churn x complexity (score=211112, churn=4798, complexity=44, commits=242)
+#### [CONFIRMED] Hotspot: src/context.ts ranks in the top 10% by churn x complexity (score=211112, churn=4798, complexity=44, commits=242; most complex function: Context.#newResponse, lines 674-722, fnComplexity=18)
 - **ID:** `hotspot:src/context.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 242 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/context.ts) `churn-x-complexity-top-10pct` = `211112` (threshold: `26200`)
-- **[git]** (src/context.ts) 242 commits, churn=4798 (+2850/-1948), 44 authors (commits: `5fd940b6`, `01e7ba0f`, `17ad0e21`, `6465a911`, `e78466ef`)
-- **[code]** `src/context.ts:338-342` — `export class Context< ⏎   // eslint-disable-next-line @typescript-eslint/no-explicit-any ⏎   E extends Env = any, ⏎   // eslint-disable-next`
+- **[git]** (src/context.ts) 242 commits, churn=4798 (+2850/-1948), 43 authors (commits: `5fd940b6`, `01e7ba0f`, `17ad0e21`, `6465a911`, `e78466ef`)
+- **[code]** `src/context.ts:674-722` — `  #newResponse( ⏎     data: Data | null, ⏎     arg?: StatusCode | ResponseOrInit, ⏎     headers?: HeaderRecord ⏎   ): Response { ⏎     let r`
 
-#### [CONFIRMED] Hotspot: src/jsx/base.ts ranks in the top 10% by churn x complexity (score=113565, churn=1005, complexity=113, commits=43)
+#### [CONFIRMED] Hotspot: src/jsx/base.ts ranks in the top 10% by churn x complexity (score=113565, churn=1005, complexity=113, commits=43; most complex function: attributeToBuffer, lines 178-235, fnComplexity=22)
 - **ID:** `hotspot:src/jsx/base.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 43 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/jsx/base.ts) `churn-x-complexity-top-10pct` = `113565` (threshold: `26200`)
 - **[git]** (src/jsx/base.ts) 43 commits, churn=1005 (+787/-218), 12 authors (commits: `346281e8`, `6a87bbf6`, `a4b4e934`, `6e8fbe18`, `eb754bd5`)
-- **[code]** `src/jsx/base.ts:302-306` — `export class JSXNode implements HtmlEscaped { ⏎   tag: string | Function ⏎   props: Props ⏎   key?: string ⏎   children: Child[]`
+- **[code]** `src/jsx/base.ts:178-235` — `export const attributeToBuffer = ( ⏎   buffer: StringBuffer, ⏎   prefix: string, ⏎   key: string, ⏎   v: unknown, ⏎   tag?: string ⏎ ): void`
 
-#### [CONFIRMED] Hotspot: src/router/trie-router/node.ts ranks in the top 10% by churn x complexity (score=83640, churn=1640, complexity=51, commits=67)
+#### [CONFIRMED] Hotspot: src/router/trie-router/node.ts ranks in the top 10% by churn x complexity (score=83640, churn=1640, complexity=51, commits=67; most complex function: Node.search, lines 84-226, fnComplexity=35)
 - **ID:** `hotspot:src/router/trie-router/node.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 67 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/router/trie-router/node.ts) `churn-x-complexity-top-10pct` = `83640` (threshold: `26200`)
 - **[git]** (src/router/trie-router/node.ts) 67 commits, churn=1640 (+926/-714), 12 authors (commits: `d6e48048`, `009db6b3`, `08807ce1`, `466f7795`, `9194fcc2`)
-- **[code]** `src/router/trie-router/node.ts:20-24` — `export class Node<T> { ⏎   #methods: Record<string, HandlerSet<T>>[] = [] ⏎  ⏎   #children: Record<string, Node<T>> = createNullObject() ⏎  `
+- **[code]** `src/router/trie-router/node.ts:84-226` — `  search(method: string, path: string): [[T, Params][]] { ⏎     const handlerSets: HandlerParamsSet<T>[] = [] ⏎     this.#params = emptyPara`
 
-#### [CONFIRMED] Hotspot: src/utils/url.ts ranks in the top 10% by churn x complexity (score=80704, churn=1261, complexity=64, commits=82)
+#### [CONFIRMED] Hotspot: src/utils/url.ts ranks in the top 10% by churn x complexity (score=80704, churn=1261, complexity=64, commits=82; most complex function: _getQueryParam, lines 195-290, fnComplexity=30)
 - **ID:** `hotspot:src/utils/url.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 82 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/utils/url.ts) `churn-x-complexity-top-10pct` = `80704` (threshold: `26200`)
 - **[git]** (src/utils/url.ts) 82 commits, churn=1261 (+785/-476), 15 authors (commits: `05239fd2`, `d07b2c12`, `19069e71`, `0c91d4e7`, `b982c029`)
-- **[code]** `src/utils/url.ts:195-199` — `const _getQueryParam = ( ⏎   url: string, ⏎   key?: string, ⏎   multiple?: boolean ⏎ ): string | undefined | Record<string, string> | string`
+- **[code]** `src/utils/url.ts:195-290` — `const _getQueryParam = ( ⏎   url: string, ⏎   key?: string, ⏎   multiple?: boolean ⏎ ): string | undefined | Record<string, string> | string`
 
-#### [CONFIRMED] Hotspot: src/router/reg-exp-router/router.ts ranks in the top 10% by churn x complexity (score=69120, churn=2560, complexity=27, commits=51)
+#### [CONFIRMED] Hotspot: src/router/reg-exp-router/router.ts ranks in the top 10% by churn x complexity (score=69120, churn=2560, complexity=27, commits=51; most complex function: RegExpRouter.add, lines 59-90, fnComplexity=11)
 - **ID:** `hotspot:src/router/reg-exp-router/router.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 51 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/router/reg-exp-router/router.ts) `churn-x-complexity-top-10pct` = `69120` (threshold: `26200`)
 - **[git]** (src/router/reg-exp-router/router.ts) 51 commits, churn=2560 (+1338/-1222), 7 authors (commits: `9ead0de6`, `d07b2c12`, `8a103aa5`, `009db6b3`, `4b44abe1`)
-- **[code]** `src/router/reg-exp-router/router.ts:40-44` — `export class RegExpRouter<T> implements Router<T> { ⏎   name: string = 'RegExpRouter' ⏎   // method -> handlers in registration order; a met`
+- **[code]** `src/router/reg-exp-router/router.ts:59-90` — `  add(method: string, path: string, handler: T) { ⏎     const handlers = this.#handlers ⏎     if (!handlers) { ⏎       throw new Error(MESSA`
 
-#### [CONFIRMED] Hotspot: src/utils/jwt/jwt.ts ranks in the top 10% by churn x complexity (score=68640, churn=1040, complexity=66, commits=38)
+#### [CONFIRMED] Hotspot: src/utils/jwt/jwt.ts ranks in the top 10% by churn x complexity (score=68640, churn=1040, complexity=66, commits=38; most complex function: verify, lines 109-207, fnComplexity=38)
 - **ID:** `hotspot:src/utils/jwt/jwt.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 38 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/utils/jwt/jwt.ts) `churn-x-complexity-top-10pct` = `68640` (threshold: `26200`)
 - **[git]** (src/utils/jwt/jwt.ts) 38 commits, churn=1040 (+675/-365), 19 authors (commits: `c59d3dda`, `9995a384`, `e1dd5885`, `52febbcc`, `a5bd9ebe`)
-- **[code]** `src/utils/jwt/jwt.ts:109-113` — `export const verify = async ( ⏎   token: string, ⏎   publicKey: SignatureKey, ⏎   algOrOptions: SignatureAlgorithm | VerifyOptionsWithAlg ⏎ `
+- **[code]** `src/utils/jwt/jwt.ts:109-207` — `export const verify = async ( ⏎   token: string, ⏎   publicKey: SignatureKey, ⏎   algOrOptions: SignatureAlgorithm | VerifyOptionsWithAlg ⏎ `
 
-#### [CONFIRMED] Hotspot: src/hono-base.ts ranks in the top 10% by churn x complexity (score=60575, churn=2423, complexity=25, commits=115)
+#### [CONFIRMED] Hotspot: src/hono-base.ts ranks in the top 10% by churn x complexity (score=60575, churn=2423, complexity=25, commits=115; most complex function: Hono.#dispatch, lines 341-402, fnComplexity=10)
 - **ID:** `hotspot:src/hono-base.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 115 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/hono-base.ts) `churn-x-complexity-top-10pct` = `60575` (threshold: `26200`)
-- **[git]** (src/hono-base.ts) 115 commits, churn=2423 (+1435/-988), 21 authors (commits: `5fd940b6`, `01e7ba0f`, `b982c029`, `34f90432`, `e9c01079`)
-- **[code]** `src/hono-base.ts:104-108` — `class Hono< ⏎   E extends Env = Env, ⏎   S extends Schema = {}, ⏎   BasePath extends string = '/', ⏎   CurrentPath extends string = BasePath`
+- **[git]** (src/hono-base.ts) 115 commits, churn=2423 (+1435/-988), 20 authors (commits: `5fd940b6`, `01e7ba0f`, `b982c029`, `34f90432`, `e9c01079`)
+- **[code]** `src/hono-base.ts:341-402` — `  #dispatch( ⏎     request: Request, ⏎     executionCtx: ExecutionContext | FetchEventLike | undefined, ⏎     env: E['Bindings'], ⏎     meth`
 
-#### [CONFIRMED] Hotspot: src/validator/validator.ts ranks in the top 10% by churn x complexity (score=56694, churn=2577, complexity=22, commits=81)
+#### [CONFIRMED] Hotspot: src/validator/validator.ts ranks in the top 10% by churn x complexity (score=56694, churn=2577, complexity=22, commits=81; most complex function: getValidationTarget, lines 55-94, fnComplexity=13)
 - **ID:** `hotspot:src/validator/validator.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 81 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/validator/validator.ts) `churn-x-complexity-top-10pct` = `56694` (threshold: `26200`)
 - **[git]** (src/validator/validator.ts) 81 commits, churn=2577 (+1399/-1178), 18 authors (commits: `dd26925b`, `9283c155`, `b0af6bb9`, `d88fab37`, `683ea769`)
-- **[code]** `src/validator/validator.ts:128-132` — `export const validator = < ⏎   InputType, ⏎   P extends string, ⏎   M extends string, ⏎   U extends ValidationTargetByMethod<M>,`
+- **[code]** `src/validator/validator.ts:55-94` — `export const getValidationTarget = ( ⏎   c: Context, ⏎   target: keyof ValidationTargets ⏎ ): unknown | Promise<unknown> => { ⏎   const cont`
 
-#### [CONFIRMED] Hotspot: adapters/aws-lambda/src/handler.ts ranks in the top 10% by churn x complexity (score=50481, churn=711, complexity=71, commits=6)
+#### [CONFIRMED] Hotspot: adapters/aws-lambda/src/handler.ts ranks in the top 10% by churn x complexity (score=50481, churn=711, complexity=71, commits=6; most complex function: EventProcessor.createResult, lines 357-401, fnComplexity=9)
 - **ID:** `hotspot:adapters/aws-lambda/src/handler.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 6 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (adapters/aws-lambda/src/handler.ts) `churn-x-complexity-top-10pct` = `50481` (threshold: `26200`)
 - **[git]** (adapters/aws-lambda/src/handler.ts) 6 commits, churn=711 (+704/-7), 3 authors (commits: `dac2420f`, `60b63c79`, `499d7950`, `64d4cd22`, `8b7f9e97`)
-- **[code]** `adapters/aws-lambda/src/handler.ts:288-292` — `export abstract class EventProcessor<E extends LambdaEvent> { ⏎   protected abstract getPath(event: E): string ⏎  ⏎   protected abstract get`
+- **[code]** `adapters/aws-lambda/src/handler.ts:357-401` — `  async createResult( ⏎     event: E, ⏎     res: Response, ⏎     options: Pick<HandleOptions, 'isContentTypeBinary'> ⏎   ): Promise<APIGatew`
 
-#### [CONFIRMED] Hotspot: src/jsx/hooks/index.ts ranks in the top 10% by churn x complexity (score=47515, churn=1105, complexity=43, commits=31)
+#### [CONFIRMED] Hotspot: src/jsx/hooks/index.ts ranks in the top 10% by churn x complexity (score=47515, churn=1105, complexity=43, commits=31; most complex function: useState, lines 182-243, fnComplexity=12)
 - **ID:** `hotspot:src/jsx/hooks/index.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 31 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/jsx/hooks/index.ts) `churn-x-complexity-top-10pct` = `47515` (threshold: `26200`)
 - **[git]** (src/jsx/hooks/index.ts) 31 commits, churn=1105 (+771/-334), 7 authors (commits: `2df0b476`, `224d2f5c`, `5d59ac77`, `b6f4bcdc`, `ad0bba09`)
-- **[code]** `src/jsx/hooks/index.ts:182-186` — `export const useState: UseStateType = <T>( ⏎   initialState?: T | (() => T) ⏎ ): [T, UpdateStateFunction<T>] => { ⏎   const resolveInitialSt`
+- **[code]** `src/jsx/hooks/index.ts:182-243` — `export const useState: UseStateType = <T>( ⏎   initialState?: T | (() => T) ⏎ ): [T, UpdateStateFunction<T>] => { ⏎   const resolveInitialSt`
 
-#### [CONFIRMED] Hotspot: src/request.ts ranks in the top 10% by churn x complexity (score=46977, churn=2237, complexity=21, commits=100)
+#### [CONFIRMED] Hotspot: src/request.ts ranks in the top 10% by churn x complexity (score=46977, churn=2237, complexity=21, commits=100; most complex function: cloneRawRequest, lines 438-473, fnComplexity=5)
 - **ID:** `hotspot:src/request.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 100 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/request.ts) `churn-x-complexity-top-10pct` = `46977` (threshold: `26200`)
-- **[git]** (src/request.ts) 100 commits, churn=2237 (+1349/-888), 21 authors (commits: `7a34a89a`, `371b2877`, `52944f06`, `59dc47d7`, `6d73a74f`)
-- **[code]** `src/request.ts:37-41` — `export class HonoRequest<P extends string = '/', I extends Input['out'] = {}> { ⏎   /** ⏎    * `.raw` can get the raw Request object. ⏎    *`
+- **[git]** (src/request.ts) 100 commits, churn=2237 (+1349/-888), 20 authors (commits: `7a34a89a`, `371b2877`, `52944f06`, `59dc47d7`, `6d73a74f`)
+- **[code]** `src/request.ts:438-473` — `export const cloneRawRequest = async (req: HonoRequest): Promise<Request> => { ⏎   if (!req.raw.bodyUsed) { ⏎     return req.raw.clone() ⏎  `
 
-#### [CONFIRMED] Hotspot: src/helper/ssg/ssg.ts ranks in the top 10% by churn x complexity (score=43400, churn=700, complexity=62, commits=25)
+#### [CONFIRMED] Hotspot: src/helper/ssg/ssg.ts ranks in the top 10% by churn x complexity (score=43400, churn=700, complexity=62, commits=25; most complex function: toSSG, lines 374-458, fnComplexity=22)
 - **ID:** `hotspot:src/helper/ssg/ssg.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 25 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/helper/ssg/ssg.ts) `churn-x-complexity-top-10pct` = `43400` (threshold: `26200`)
 - **[git]** (src/helper/ssg/ssg.ts) 25 commits, churn=700 (+579/-121), 12 authors (commits: `958f00c0`, `7852e0a1`, `e44d0a53`, `6969cd9c`, `3a67f7f3`)
-- **[code]** `src/helper/ssg/ssg.ts:202-206` — `export const fetchRoutesContent = function* < ⏎   E extends Env = Env, ⏎   S extends Schema = {}, ⏎   BasePath extends string = '/', ⏎ >(`
+- **[code]** `src/helper/ssg/ssg.ts:374-458` — `export const toSSG: ToSSGInterface = async (app, fs, options) => { ⏎   let result: ToSSGResult | undefined ⏎   const getInfoPromises: Promis`
 
-#### [CONFIRMED] Hotspot: src/jsx/dom/intrinsic-element/components.ts ranks in the top 10% by churn x complexity (score=38808, churn=539, complexity=72, commits=9)
+#### [CONFIRMED] Hotspot: src/jsx/dom/intrinsic-element/components.ts ranks in the top 10% by churn x complexity (score=38808, churn=539, complexity=72, commits=9; most complex function: documentMetadataTag, lines 58-256, fnComplexity=49)
 - **ID:** `hotspot:src/jsx/dom/intrinsic-element/components.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 9 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/jsx/dom/intrinsic-element/components.ts) `churn-x-complexity-top-10pct` = `38808` (threshold: `26200`)
 - **[git]** (src/jsx/dom/intrinsic-element/components.ts) 9 commits, churn=539 (+491/-48), 5 authors (commits: `35483613`, `2df0b476`, `8217d9ec`, `b6f4bcdc`, `5f78e4e1`)
-- **[code]** `src/jsx/dom/intrinsic-element/components.ts:58-62` — `const documentMetadataTag = ( ⏎   tag: string, ⏎   props: Props, ⏎   preserveNodeType: PreserveNodeType | undefined, ⏎   supportSort: boolea`
+- **[code]** `src/jsx/dom/intrinsic-element/components.ts:58-256` — `const documentMetadataTag = ( ⏎   tag: string, ⏎   props: Props, ⏎   preserveNodeType: PreserveNodeType | undefined, ⏎   supportSort: boolea`
 
-#### [CONFIRMED] Hotspot: src/utils/cookie.ts ranks in the top 10% by churn x complexity (score=38500, churn=700, complexity=55, commits=47)
+#### [CONFIRMED] Hotspot: src/utils/cookie.ts ranks in the top 10% by churn x complexity (score=38500, churn=700, complexity=55, commits=47; most complex function: _serialize, lines 184-270, fnComplexity=26)
 - **ID:** `hotspot:src/utils/cookie.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 47 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/utils/cookie.ts) `churn-x-complexity-top-10pct` = `38500` (threshold: `26200`)
-- **[git]** (src/utils/cookie.ts) 47 commits, churn=700 (+496/-204), 18 authors (commits: `83cd3808`, `fd7a3305`, `456fe463`, `f98dcc9c`, `241ae4c7`)
-- **[code]** `src/utils/cookie.ts:184-188` — `const _serialize = (name: string, value: string, opt: CookieOptions = {}): string => { ⏎   if (!validCookieNameRegEx.test(name)) { ⏎     thr`
+- **[git]** (src/utils/cookie.ts) 47 commits, churn=700 (+496/-204), 17 authors (commits: `83cd3808`, `fd7a3305`, `456fe463`, `f98dcc9c`, `241ae4c7`)
+- **[code]** `src/utils/cookie.ts:184-270` — `const _serialize = (name: string, value: string, opt: CookieOptions = {}): string => { ⏎   if (!validCookieNameRegEx.test(name)) { ⏎     thr`
 
-#### [CONFIRMED] Hotspot: src/router/linear-router/router.ts ranks in the top 10% by churn x complexity (score=32391, churn=531, complexity=61, commits=25)
+#### [CONFIRMED] Hotspot: src/router/linear-router/router.ts ranks in the top 10% by churn x complexity (score=32391, churn=531, complexity=61, commits=25; most complex function: LinearRouter.match, lines 44-188, fnComplexity=50)
 - **ID:** `hotspot:src/router/linear-router/router.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 25 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/router/linear-router/router.ts) `churn-x-complexity-top-10pct` = `32391` (threshold: `26200`)
-- **[git]** (src/router/linear-router/router.ts) 25 commits, churn=531 (+360/-171), 9 authors (commits: `9ead0de6`, `408dd6b2`, `e04b4f2f`, `397574c1`, `79bd2775`)
-- **[code]** `src/router/linear-router/router.ts:11-15` — `export class LinearRouter<T> implements Router<T> { ⏎   name: string = 'LinearRouter' ⏎   #routes: [string, string, T][] = [] ⏎  ⏎   add(met`
+- **[git]** (src/router/linear-router/router.ts) 25 commits, churn=531 (+360/-171), 8 authors (commits: `9ead0de6`, `408dd6b2`, `e04b4f2f`, `397574c1`, `79bd2775`)
+- **[code]** `src/router/linear-router/router.ts:44-188` — `  match(method: string, path: string): Result<T> { ⏎     const handlers: [T, Params][] = [] ⏎     ROUTES_LOOP: for (let i = 0, len = this.#r`
 
-#### [CONFIRMED] Hotspot: src/jsx/signal/index.ts ranks in the top 10% by churn x complexity (score=31122, churn=494, complexity=63, commits=2)
+#### [CONFIRMED] Hotspot: src/jsx/signal/index.ts ranks in the top 10% by churn x complexity (score=31122, churn=494, complexity=63, commits=2; most complex function: createComputed, lines 232-297, fnComplexity=15)
 - **ID:** `hotspot:src/jsx/signal/index.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 2 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/jsx/signal/index.ts) `churn-x-complexity-top-10pct` = `31122` (threshold: `26200`)
 - **[git]** (src/jsx/signal/index.ts) 2 commits, churn=494 (+493/-1), 2 authors (commits: `346281e8`, `6a87bbf6`)
-- **[code]** `src/jsx/signal/index.ts:232-236` — `const createComputed = <T>(fn: () => T): ReadonlySignal<T> => { ⏎   let value: T ⏎   let error: unknown ⏎   let state = 0 // 0: not computed`
+- **[code]** `src/jsx/signal/index.ts:232-297` — `const createComputed = <T>(fn: () => T): ReadonlySignal<T> => { ⏎   let value: T ⏎   let error: unknown ⏎   let state = 0 // 0: not computed`
 
-#### [CONFIRMED] Hotspot: src/utils/ipaddr.ts ranks in the top 10% by churn x complexity (score=29808, churn=414, complexity=72, commits=9)
+#### [CONFIRMED] Hotspot: src/utils/ipaddr.ts ranks in the top 10% by churn x complexity (score=29808, churn=414, complexity=72, commits=9; most complex function: convertIPv6ToBinary, lines 158-294, fnComplexity=36)
 - **ID:** `hotspot:src/utils/ipaddr.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 9 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/utils/ipaddr.ts) `churn-x-complexity-top-10pct` = `29808` (threshold: `26200`)
 - **[git]** (src/utils/ipaddr.ts) 9 commits, churn=414 (+394/-20), 6 authors (commits: `c91ec9b6`, `c78932d7`, `d22ff9c6`, `bcd290a6`, `c831020f`)
-- **[code]** `src/utils/ipaddr.ts:158-162` — `export const convertIPv6ToBinary = (ipv6: string): bigint => { ⏎   const length = ipv6.length ⏎   const sections: number[] = [] ⏎   let hasZ`
+- **[code]** `src/utils/ipaddr.ts:158-294` — `export const convertIPv6ToBinary = (ipv6: string): bigint => { ⏎   const length = ipv6.length ⏎   const sections: number[] = [] ⏎   let hasZ`
 
-#### [CONFIRMED] Hotspot: src/router/reg-exp-router/node.ts ranks in the top 10% by churn x complexity (score=29268, churn=542, complexity=54, commits=24)
+#### [CONFIRMED] Hotspot: src/router/reg-exp-router/node.ts ranks in the top 10% by churn x complexity (score=29268, churn=542, complexity=54, commits=24; most complex function: Node.insert, lines 55-155, fnComplexity=34)
 - **ID:** `hotspot:src/router/reg-exp-router/node.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 24 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/router/reg-exp-router/node.ts) `churn-x-complexity-top-10pct` = `29268` (threshold: `26200`)
 - **[git]** (src/router/reg-exp-router/node.ts) 24 commits, churn=542 (+367/-175), 8 authors (commits: `03358245`, `3df015d5`, `8a103aa5`, `009db6b3`, `b0d28c42`)
-- **[code]** `src/router/reg-exp-router/node.ts:49-53` — `export class Node { ⏎   // handler index of a dynamic path, or -1 for a static path terminal ⏎   #index?: number ⏎   #varIndex?: number ⏎   `
+- **[code]** `src/router/reg-exp-router/node.ts:55-155` — `  insert( ⏎     tokens: readonly string[], ⏎     index: number, ⏎     paramMap: ParamAssocArray, ⏎     context: Context, ⏎     keys: string[`
 
-#### [CONFIRMED] Hotspot: src/middleware/cache/index.ts ranks in the top 10% by churn x complexity (score=26200, churn=524, complexity=50, commits=27)
+#### [CONFIRMED] Hotspot: src/middleware/cache/index.ts ranks in the top 10% by churn x complexity (score=26200, churn=524, complexity=50, commits=27; most complex function: cache, lines 177-318, fnComplexity=31)
 - **ID:** `hotspot:src/middleware/cache/index.ts`
 - **Confidence rationale:** Confirmed static branch complexity and Git churn across 27 commits (top-10% cutoff=26200); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.
 - **[metric]** (src/middleware/cache/index.ts) `churn-x-complexity-top-10pct` = `26200` (threshold: `26200`)
 - **[git]** (src/middleware/cache/index.ts) 27 commits, churn=524 (+421/-103), 12 authors (commits: `7a34a89a`, `9c28d724`, `3bc96ba9`, `a48c8bf2`, `e59db594`)
-- **[code]** `src/middleware/cache/index.ts:177-181` — `export const cache = (options: { ⏎   cacheName: string | ((c: Context) => Promise<string> | string) ⏎   wait?: boolean ⏎   cacheControl?: st`
+- **[code]** `src/middleware/cache/index.ts:177-318` — `export const cache = (options: { ⏎   cacheName: string | ((c: Context) => Promise<string> | string) ⏎   wait?: boolean ⏎   cacheControl?: st`
 
 ### Hidden Co-Change Coupling (6)
 
@@ -961,89 +961,89 @@ _Non-sibling cross-module pairs are ranked ahead of `sibling-pattern` parallel i
 
 ### High Branch Complexity (Top 10%) (14)
 
-#### [CONFIRMED] adapters/aws-lambda/src/handler.ts ranks in the top 10% of source files by branch complexity (71, top-10% cutoff 54)
+#### [CONFIRMED] adapters/aws-lambda/src/handler.ts ranks in the top 10% of source files by branch complexity (71, cutoff 54; most complex function: EventProcessor.createResult, lines 357-401, fnComplexity=9)
 - **ID:** `high-complexity:adapters/aws-lambda/src/handler.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (adapters/aws-lambda/src/handler.ts) `branch-complexity-top-10pct` = `71` (threshold: `54`)
-- **[code]** `adapters/aws-lambda/src/handler.ts:288-292` — `export abstract class EventProcessor<E extends LambdaEvent> { ⏎   protected abstract getPath(event: E): string ⏎  ⏎   protected abstract get`
+- **[code]** `adapters/aws-lambda/src/handler.ts:357-401` — `  async createResult( ⏎     event: E, ⏎     res: Response, ⏎     options: Pick<HandleOptions, 'isContentTypeBinary'> ⏎   ): Promise<APIGatew`
 
-#### [CONFIRMED] src/helper/ssg/ssg.ts ranks in the top 10% of source files by branch complexity (62, top-10% cutoff 54)
+#### [CONFIRMED] src/helper/ssg/ssg.ts ranks in the top 10% of source files by branch complexity (62, cutoff 54; most complex function: toSSG, lines 374-458, fnComplexity=22)
 - **ID:** `high-complexity:src/helper/ssg/ssg.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/helper/ssg/ssg.ts) `branch-complexity-top-10pct` = `62` (threshold: `54`)
-- **[code]** `src/helper/ssg/ssg.ts:202-206` — `export const fetchRoutesContent = function* < ⏎   E extends Env = Env, ⏎   S extends Schema = {}, ⏎   BasePath extends string = '/', ⏎ >(`
+- **[code]** `src/helper/ssg/ssg.ts:374-458` — `export const toSSG: ToSSGInterface = async (app, fs, options) => { ⏎   let result: ToSSGResult | undefined ⏎   const getInfoPromises: Promis`
 
-#### [CONFIRMED] src/jsx/base.ts ranks in the top 10% of source files by branch complexity (113, top-10% cutoff 54)
+#### [CONFIRMED] src/jsx/base.ts ranks in the top 10% of source files by branch complexity (113, cutoff 54; most complex function: attributeToBuffer, lines 178-235, fnComplexity=22)
 - **ID:** `high-complexity:src/jsx/base.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/jsx/base.ts) `branch-complexity-top-10pct` = `113` (threshold: `54`)
-- **[code]** `src/jsx/base.ts:302-306` — `export class JSXNode implements HtmlEscaped { ⏎   tag: string | Function ⏎   props: Props ⏎   key?: string ⏎   children: Child[]`
+- **[code]** `src/jsx/base.ts:178-235` — `export const attributeToBuffer = ( ⏎   buffer: StringBuffer, ⏎   prefix: string, ⏎   key: string, ⏎   v: unknown, ⏎   tag?: string ⏎ ): void`
 
-#### [CONFIRMED] src/jsx/dom/intrinsic-element/components.ts ranks in the top 10% of source files by branch complexity (72, top-10% cutoff 54)
+#### [CONFIRMED] src/jsx/dom/intrinsic-element/components.ts ranks in the top 10% of source files by branch complexity (72, cutoff 54; most complex function: documentMetadataTag, lines 58-256, fnComplexity=49)
 - **ID:** `high-complexity:src/jsx/dom/intrinsic-element/components.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/jsx/dom/intrinsic-element/components.ts) `branch-complexity-top-10pct` = `72` (threshold: `54`)
-- **[code]** `src/jsx/dom/intrinsic-element/components.ts:58-62` — `const documentMetadataTag = ( ⏎   tag: string, ⏎   props: Props, ⏎   preserveNodeType: PreserveNodeType | undefined, ⏎   supportSort: boolea`
+- **[code]** `src/jsx/dom/intrinsic-element/components.ts:58-256` — `const documentMetadataTag = ( ⏎   tag: string, ⏎   props: Props, ⏎   preserveNodeType: PreserveNodeType | undefined, ⏎   supportSort: boolea`
 
-#### [CONFIRMED] src/jsx/dom/render.ts ranks in the top 10% of source files by branch complexity (241, top-10% cutoff 54)
+#### [CONFIRMED] src/jsx/dom/render.ts ranks in the top 10% of source files by branch complexity (241, cutoff 54; most complex function: build, lines 605-823, fnComplexity=83)
 - **ID:** `high-complexity:src/jsx/dom/render.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/jsx/dom/render.ts) `branch-complexity-top-10pct` = `241` (threshold: `54`)
-- **[code]** `src/jsx/dom/render.ts:605-609` — `export const build = (context: Context, node: NodeObject, children?: Child[]): void => { ⏎   const buildWithPreviousChildren = !children && `
+- **[code]** `src/jsx/dom/render.ts:605-823` — `export const build = (context: Context, node: NodeObject, children?: Child[]): void => { ⏎   const buildWithPreviousChildren = !children && `
 
-#### [CONFIRMED] src/jsx/signal/index.ts ranks in the top 10% of source files by branch complexity (63, top-10% cutoff 54)
+#### [CONFIRMED] src/jsx/signal/index.ts ranks in the top 10% of source files by branch complexity (63, cutoff 54; most complex function: createComputed, lines 232-297, fnComplexity=15)
 - **ID:** `high-complexity:src/jsx/signal/index.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/jsx/signal/index.ts) `branch-complexity-top-10pct` = `63` (threshold: `54`)
-- **[code]** `src/jsx/signal/index.ts:232-236` — `const createComputed = <T>(fn: () => T): ReadonlySignal<T> => { ⏎   let value: T ⏎   let error: unknown ⏎   let state = 0 // 0: not computed`
+- **[code]** `src/jsx/signal/index.ts:232-297` — `const createComputed = <T>(fn: () => T): ReadonlySignal<T> => { ⏎   let value: T ⏎   let error: unknown ⏎   let state = 0 // 0: not computed`
 
-#### [CONFIRMED] src/jsx/utils.ts ranks in the top 10% of source files by branch complexity (66, top-10% cutoff 54)
+#### [CONFIRMED] src/jsx/utils.ts ranks in the top 10% of source files by branch complexity (66, cutoff 54; most complex function: hasUnsafeStyleValue, lines 122-167, fnComplexity=25)
 - **ID:** `high-complexity:src/jsx/utils.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/jsx/utils.ts) `branch-complexity-top-10pct` = `66` (threshold: `54`)
-- **[code]** `src/jsx/utils.ts:122-126` — `const hasUnsafeStyleValue = (value: string): boolean => { ⏎   if (!unsafeStyleValueCharRe.test(value)) { ⏎     return false ⏎   }`
+- **[code]** `src/jsx/utils.ts:122-167` — `const hasUnsafeStyleValue = (value: string): boolean => { ⏎   if (!unsafeStyleValueCharRe.test(value)) { ⏎     return false ⏎   } ⏎  ⏎   let`
 
-#### [CONFIRMED] src/router/linear-router/router.ts ranks in the top 10% of source files by branch complexity (61, top-10% cutoff 54)
+#### [CONFIRMED] src/router/linear-router/router.ts ranks in the top 10% of source files by branch complexity (61, cutoff 54; most complex function: LinearRouter.match, lines 44-188, fnComplexity=50)
 - **ID:** `high-complexity:src/router/linear-router/router.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/router/linear-router/router.ts) `branch-complexity-top-10pct` = `61` (threshold: `54`)
-- **[code]** `src/router/linear-router/router.ts:11-15` — `export class LinearRouter<T> implements Router<T> { ⏎   name: string = 'LinearRouter' ⏎   #routes: [string, string, T][] = [] ⏎  ⏎   add(met`
+- **[code]** `src/router/linear-router/router.ts:44-188` — `  match(method: string, path: string): Result<T> { ⏎     const handlers: [T, Params][] = [] ⏎     ROUTES_LOOP: for (let i = 0, len = this.#r`
 
-#### [CONFIRMED] src/router/reg-exp-router/node.ts ranks in the top 10% of source files by branch complexity (54, top-10% cutoff 54)
+#### [CONFIRMED] src/router/reg-exp-router/node.ts ranks in the top 10% of source files by branch complexity (54, cutoff 54; most complex function: Node.insert, lines 55-155, fnComplexity=34)
 - **ID:** `high-complexity:src/router/reg-exp-router/node.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/router/reg-exp-router/node.ts) `branch-complexity-top-10pct` = `54` (threshold: `54`)
-- **[code]** `src/router/reg-exp-router/node.ts:49-53` — `export class Node { ⏎   // handler index of a dynamic path, or -1 for a static path terminal ⏎   #index?: number ⏎   #varIndex?: number ⏎   `
+- **[code]** `src/router/reg-exp-router/node.ts:55-155` — `  insert( ⏎     tokens: readonly string[], ⏎     index: number, ⏎     paramMap: ParamAssocArray, ⏎     context: Context, ⏎     keys: string[`
 
-#### [CONFIRMED] src/utils/accept.ts ranks in the top 10% of source files by branch complexity (64, top-10% cutoff 54)
+#### [CONFIRMED] src/utils/accept.ts ranks in the top 10% of source files by branch complexity (64, cutoff 54; most complex function: getNextParam, lines 66-157, fnComplexity=23)
 - **ID:** `high-complexity:src/utils/accept.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/utils/accept.ts) `branch-complexity-top-10pct` = `64` (threshold: `54`)
-- **[code]** `src/utils/accept.ts:66-70` — `const getNextParam = ( ⏎   acceptHeader: string, ⏎   startIndex: number ⏎ ): [number, string | undefined, string | undefined, boolean] => { `
+- **[code]** `src/utils/accept.ts:66-157` — `const getNextParam = ( ⏎   acceptHeader: string, ⏎   startIndex: number ⏎ ): [number, string | undefined, string | undefined, boolean] => { `
 
-#### [CONFIRMED] src/utils/cookie.ts ranks in the top 10% of source files by branch complexity (55, top-10% cutoff 54)
+#### [CONFIRMED] src/utils/cookie.ts ranks in the top 10% of source files by branch complexity (55, cutoff 54; most complex function: _serialize, lines 184-270, fnComplexity=26)
 - **ID:** `high-complexity:src/utils/cookie.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/utils/cookie.ts) `branch-complexity-top-10pct` = `55` (threshold: `54`)
-- **[code]** `src/utils/cookie.ts:184-188` — `const _serialize = (name: string, value: string, opt: CookieOptions = {}): string => { ⏎   if (!validCookieNameRegEx.test(name)) { ⏎     thr`
+- **[code]** `src/utils/cookie.ts:184-270` — `const _serialize = (name: string, value: string, opt: CookieOptions = {}): string => { ⏎   if (!validCookieNameRegEx.test(name)) { ⏎     thr`
 
-#### [CONFIRMED] src/utils/ipaddr.ts ranks in the top 10% of source files by branch complexity (72, top-10% cutoff 54)
+#### [CONFIRMED] src/utils/ipaddr.ts ranks in the top 10% of source files by branch complexity (72, cutoff 54; most complex function: convertIPv6ToBinary, lines 158-294, fnComplexity=36)
 - **ID:** `high-complexity:src/utils/ipaddr.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/utils/ipaddr.ts) `branch-complexity-top-10pct` = `72` (threshold: `54`)
-- **[code]** `src/utils/ipaddr.ts:158-162` — `export const convertIPv6ToBinary = (ipv6: string): bigint => { ⏎   const length = ipv6.length ⏎   const sections: number[] = [] ⏎   let hasZ`
+- **[code]** `src/utils/ipaddr.ts:158-294` — `export const convertIPv6ToBinary = (ipv6: string): bigint => { ⏎   const length = ipv6.length ⏎   const sections: number[] = [] ⏎   let hasZ`
 
-#### [CONFIRMED] src/utils/jwt/jwt.ts ranks in the top 10% of source files by branch complexity (66, top-10% cutoff 54)
+#### [CONFIRMED] src/utils/jwt/jwt.ts ranks in the top 10% of source files by branch complexity (66, cutoff 54; most complex function: verify, lines 109-207, fnComplexity=38)
 - **ID:** `high-complexity:src/utils/jwt/jwt.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/utils/jwt/jwt.ts) `branch-complexity-top-10pct` = `66` (threshold: `54`)
-- **[code]** `src/utils/jwt/jwt.ts:109-113` — `export const verify = async ( ⏎   token: string, ⏎   publicKey: SignatureKey, ⏎   algOrOptions: SignatureAlgorithm | VerifyOptionsWithAlg ⏎ `
+- **[code]** `src/utils/jwt/jwt.ts:109-207` — `export const verify = async ( ⏎   token: string, ⏎   publicKey: SignatureKey, ⏎   algOrOptions: SignatureAlgorithm | VerifyOptionsWithAlg ⏎ `
 
-#### [CONFIRMED] src/utils/url.ts ranks in the top 10% of source files by branch complexity (64, top-10% cutoff 54)
+#### [CONFIRMED] src/utils/url.ts ranks in the top 10% of source files by branch complexity (64, cutoff 54; most complex function: _getQueryParam, lines 195-290, fnComplexity=30)
 - **ID:** `high-complexity:src/utils/url.ts`
 - **Confidence rationale:** Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.
 - **[metric]** (src/utils/url.ts) `branch-complexity-top-10pct` = `64` (threshold: `54`)
-- **[code]** `src/utils/url.ts:195-199` — `const _getQueryParam = ( ⏎   url: string, ⏎   key?: string, ⏎   multiple?: boolean ⏎ ): string | undefined | Record<string, string> | string`
+- **[code]** `src/utils/url.ts:195-290` — `const _getQueryParam = ( ⏎   url: string, ⏎   key?: string, ⏎   multiple?: boolean ⏎ ): string | undefined | Record<string, string> | string`
 
 ## Warnings (1)
 

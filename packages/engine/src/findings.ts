@@ -241,35 +241,47 @@ function readCodeEvidenceSnippet(
   repoPath: string,
   file: FileNode,
   symbols: readonly DependencyGraph["symbols"][number][]
-): CodeEvidence {
+): { evidence: CodeEvidence; detailText: string } {
   const absPath = resolve(repoPath, file.path);
   const rawLines = existsSync(absPath)
     ? readFileSync(absPath, "utf8").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")
     : [];
 
-  const fileSyms = symbols.filter((s) => s.file === file.path);
-  const longestSym = [...fileSyms].sort(
+  const fileSyms = symbols.filter(
+    (s) => s.file === file.path && (s.kind === "function" || s.kind === "method")
+  );
+  const fallbackSyms = fileSyms.length > 0 ? fileSyms : symbols.filter((s) => s.file === file.path);
+  const mostComplexSym = [...fallbackSyms].sort(
     (a, b) =>
+      b.complexity - a.complexity ||
       b.endLine - b.startLine - (a.endLine - a.startLine) ||
       a.startLine - b.startLine
   )[0];
 
-  const startLine = longestSym ? longestSym.startLine : 1;
-  const endLine = longestSym
-    ? Math.min(file.lineCount, Math.max(startLine, Math.min(longestSym.endLine, startLine + 4)))
-    : Math.min(file.lineCount, 5);
+  const startLine = mostComplexSym ? mostComplexSym.startLine : 1;
+  const endLine = mostComplexSym
+    ? Math.min(file.lineCount, Math.max(startLine, mostComplexSym.endLine))
+    : Math.max(1, file.lineCount);
 
+  const snippetEnd = Math.min(endLine, startLine + 11);
   const snippet =
     rawLines.length > 0
-      ? rawLines.slice(startLine - 1, endLine).join("\n").trimEnd() || file.path
+      ? rawLines.slice(startLine - 1, snippetEnd).join("\n").trimEnd() || file.path
       : file.path;
 
+  const detailText = mostComplexSym
+    ? `most complex function: ${mostComplexSym.name}, lines ${startLine}-${endLine}, fnComplexity=${mostComplexSym.complexity}`
+    : `top-level module code, lines ${startLine}-${endLine}`;
+
   return {
-    source: "code",
-    file: file.path,
-    startLine,
-    endLine: Math.max(startLine, endLine),
-    snippet
+    evidence: {
+      source: "code",
+      file: file.path,
+      startLine,
+      endLine,
+      snippet
+    },
+    detailText
   };
 }
 
@@ -550,7 +562,11 @@ function buildHighComplexityFindings(graph: DependencyGraph): Finding[] {
   const cutoffComplexity = selected[selected.length - 1]!.complexity;
 
   return selected.map((file) => {
-    const codeEv = readCodeEvidenceSnippet(graph.repoPath, file, graph.symbols);
+    const { evidence: codeEv, detailText } = readCodeEvidenceSnippet(
+      graph.repoPath,
+      file,
+      graph.symbols
+    );
     const metricEv: MetricEvidence = {
       source: "metric",
       file: file.path,
@@ -562,7 +578,7 @@ function buildHighComplexityFindings(graph: DependencyGraph): Finding[] {
     return createFinding({
       id: `high-complexity:${file.path}`,
       kind: "high-complexity",
-      claim: `${file.path} ranks in the top 10% of source files by branch complexity (${file.complexity}, top-10% cutoff ${cutoffComplexity})`,
+      claim: `${file.path} ranks in the top 10% of source files by branch complexity (${file.complexity}, cutoff ${cutoffComplexity}; ${detailText})`,
       confidence: "confirmed",
       confidenceReason:
         "Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.",
@@ -622,12 +638,16 @@ function buildHotspotFindings(
       commits: stats.recentCommits,
       summary: `${stats.commitCount} commits, churn=${stats.churn} (+${stats.linesAdded}/-${stats.linesDeleted}), ${stats.authors.length} authors`
     };
-    const codeEv = readCodeEvidenceSnippet(graph.repoPath, file, graph.symbols);
+    const { evidence: codeEv, detailText } = readCodeEvidenceSnippet(
+      graph.repoPath,
+      file,
+      graph.symbols
+    );
 
     return createFinding({
       id: `hotspot:${file.path}`,
       kind: "hotspot",
-      claim: `Hotspot: ${file.path} ranks in the top 10% by churn x complexity (score=${score}, churn=${stats.churn}, complexity=${file.complexity}, commits=${stats.commitCount})`,
+      claim: `Hotspot: ${file.path} ranks in the top 10% by churn x complexity (score=${score}, churn=${stats.churn}, complexity=${file.complexity}, commits=${stats.commitCount}; ${detailText})`,
       confidence: "confirmed",
       confidenceReason: `Confirmed static branch complexity and Git churn across ${stats.commitCount} commits (top-10% cutoff=${cutoffScore}); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.`,
       evidence: [metricEv, gitEv, codeEv],

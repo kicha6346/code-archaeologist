@@ -336,9 +336,9 @@ export function App() {
           </section>
 
           {/* Split Explorer */}
-          <div className="grid min-h-[560px] flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
+          <div className="grid min-h-[520px] flex-1 grid-cols-1 gap-3 lg:h-[calc(100vh-148px)] lg:max-h-[760px] lg:grid-cols-12">
             {/* Left Pane: Graph / Overview */}
-            <section className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-2.5 lg:col-span-6">
+            <section className="flex min-h-0 flex-col gap-2 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/40 p-2.5 lg:col-span-6">
               <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
                 <div className="flex items-center gap-1.5">
                   <button
@@ -386,7 +386,7 @@ export function App() {
             </section>
 
             {/* Right Pane: Findings & Investigate */}
-            <section className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-2.5 lg:col-span-6">
+            <section className="flex min-h-0 flex-col gap-2 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/40 p-2.5 lg:col-span-6">
               <div className="flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
                 <div className="flex items-center gap-1.5">
                   <button

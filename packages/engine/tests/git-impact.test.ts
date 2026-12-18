@@ -167,6 +167,7 @@ describe("git miner, hotspots, hidden coupling, and change impact (Phase D)", ()
     expect(hotspots).toHaveLength(1);
     expect(hotspots[0]!.id).toBe("hotspot:src/auth/session.ts");
     expect(hotspots[0]!.confidence).toBe("confirmed");
+    expect(hotspots[0]!.claim).toContain("most complex function: login, lines 1-6");
 
     // Test-only referenced export explicit sub-case + over-exported sub-case
     const testOnlyUnused = analysis.findings.find(
@@ -262,5 +263,38 @@ describe("git miner, hotspots, hidden coupling, and change impact (Phase D)", ()
       mode: "file"
     });
     expect(cyclicImpact.dependents.map((d) => d.target)).toEqual(["src/rt-b.ts"]);
+  });
+
+  it("normalizes authors sharing email or accent/case-folded name even without .mailmap", () => {
+    const repo = createTempDir("ca-author-norm-");
+    git(repo, ["init"]);
+
+    writeFileSync(join(repo, "app.ts"), "export const v = 1;\n", "utf8");
+    git(repo, ["config", "user.name", "TJ Holowaychuk"]);
+    git(repo, ["config", "user.email", "tj@example.com"]);
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-m", "c1"]);
+
+    writeFileSync(join(repo, "app.ts"), "export const v = 2;\n", "utf8");
+    git(repo, ["config", "user.name", "visionmedia"]);
+    git(repo, ["config", "user.email", "tj@example.com"]);
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-m", "c2"]);
+
+    writeFileSync(join(repo, "app.ts"), "export const v = 3;\n", "utf8");
+    git(repo, ["config", "user.name", "Ulises Gascón"]);
+    git(repo, ["config", "user.email", "ulises@example.com"]);
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-m", "c3"]);
+
+    writeFileSync(join(repo, "app.ts"), "export const v = 4;\n", "utf8");
+    git(repo, ["config", "user.name", "Ulises Gascon"]);
+    git(repo, ["config", "user.email", "ulises+gh@example.com"]);
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-m", "c4"]);
+
+    const analysis = analyzeRepository(repo, { analyzedAt: FIXED_TIMESTAMP });
+    expect(analysis.gitStats["app.ts"]?.commitCount).toBe(4);
+    expect(analysis.gitStats["app.ts"]?.authors).toHaveLength(2);
   });
 });

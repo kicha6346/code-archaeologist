@@ -80,7 +80,7 @@ A generated sample report for Hono is committed at [`docs/hono-sample-report.md`
 
 ## Running Tests
 
-- **Fast suite (~15s, no `demo-targets/` required):**
+- **Fast suite (~20s, no `demo-targets/` required):**
   ```bash
   npm test
   ```
@@ -100,7 +100,8 @@ A generated sample report for Hono is committed at [`docs/hono-sample-report.md`
 3. **Runtime vs type-only cycles:** Import edges preserve `isTypeOnly` (`import type` / `export type`), separating runtime cycles from erased compile-time type cycles and grouping findings by Strongly Connected Component (SCC).
 4. **Call-edge honesty:** Call edges are added only when resolved via the TypeScript `TypeChecker` or an explicit static local/imported binding. Unresolved calls are split into external/built-in vs dynamic/unresolved instead of guessing edges.
 5. **Percentile ranking & `sibling-pattern` tagging:** Complexity and `churn × complexity` hotspots keep only the top 10% of source files as findings (raw metrics remain on every `FileNode`). Co-change pairs sharing the same filename in parallel sibling folders are tagged `sibling-pattern` and ranked after cross-module pairs.
-6. **Single-pass Git miner (`execFileSync`):** Runs `git log --numstat -M --no-merges --use-mailmap` once with no shell interpolation, tracks renames into current graph files, honours `.mailmap`, excludes merge commits, and skips bulk commits (`> 20` graph files) from co-change pairing.
+6. **Single-pass Git miner (`execFileSync`):** Runs `git log --numstat -M --no-merges --use-mailmap` once with no shell interpolation, tracks renames into current graph files, honours `.mailmap` and merges authors sharing normalized emails or accent/case-folded names, excludes merge commits, and skips bulk commits (`> 20` graph files) from co-change pairing.
+7. **CommonJS self-export & namespace access tracking:** Counts property reads on a file's own `exports`/`module.exports` object (e.g. `exports.etag`, `exports.wetag`) and on `require()` namespace aliases (e.g. `utils.etag`) as references, and cites the most complex function and line range on complexity/hotspot findings.
 
 ## Known Limits
 

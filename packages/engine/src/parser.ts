@@ -90,7 +90,7 @@ function isFunctionLikeInitializer(expr: ts.Expression | undefined): boolean {
   );
 }
 
-function computeComplexity(sourceFile: ts.SourceFile): number {
+export function computeAstBranchComplexity(rootNode: ts.Node): number {
   let complexity = 1;
 
   function visit(node: ts.Node): void {
@@ -121,8 +121,12 @@ function computeComplexity(sourceFile: ts.SourceFile): number {
     ts.forEachChild(node, visit);
   }
 
-  ts.forEachChild(sourceFile, visit);
+  ts.forEachChild(rootNode, visit);
   return complexity;
+}
+
+function computeComplexity(sourceFile: ts.SourceFile): number {
+  return computeAstBranchComplexity(sourceFile);
 }
 
 export interface ParseFileOutput {

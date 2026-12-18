@@ -5,6 +5,7 @@ import { analyzeRepositoryStatic } from "@code-archaeologist/engine";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
+import { buildGraphElements } from "../src/components/DependencyGraphView.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 
@@ -97,5 +98,24 @@ describe("web UI smoke test (Phase E)", () => {
       expect(screen.getByTestId("code-viewer-fallback")).toBeTruthy();
       expect(screen.getByText(/Highlighting evidence lines 1/i)).toBeTruthy();
     });
+  });
+
+  it("builds non-empty Cytoscape folder elements and edges for a non-empty analysis", () => {
+    const fixturePath = resolve(REPO_ROOT, "fixtures/ts-paths-and-barrels");
+    const analysis = analyzeRepositoryStatic(fixturePath, {
+      analyzedAt: "2026-01-01T00:00:00.000Z"
+    });
+    const built = buildGraphElements(analysis, {
+      visibleRoles: { source: true, test: false, example: false, config: false },
+      expandedFolders: new Set<string>(),
+      searchQuery: "",
+      selectedFile: null
+    });
+
+    const nodeEls = built.elements.filter((el) => !("source" in el.data));
+    const edgeEls = built.elements.filter((el) => "source" in el.data);
+    expect(analysis.files.length).toBeGreaterThan(0);
+    expect(nodeEls.length).toBeGreaterThan(0);
+    expect(edgeEls.length).toBeGreaterThan(0);
   });
 });

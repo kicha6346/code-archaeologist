@@ -203,12 +203,14 @@ export function mineGitHistory(
     rawLog = runGit(repoRoot, [
       "-c",
       "core.quotepath=false",
+      "-c",
+      "i18n.logOutputEncoding=utf-8",
       "log",
       "--numstat",
       "-M",
       "--no-merges",
       "--use-mailmap",
-      "--format=@@@%H%x09%aN%x09%aI"
+      "--format=@@@%H%x09%aN%x09%aE%x09%aI"
     ]);
   } catch (error) {
     // Empty repository with zero commits fails `git log` with exit 128.
@@ -253,8 +255,43 @@ export function mineGitHistory(
   >();
   let skippedBulkCommitsCount = 0;
 
+  // Author equivalence tracking (Union-Find over normalized email + normalized name)
+  const rawAuthorRecords: Array<{
+    file: string;
+    rawName: string;
+    normName: string;
+    normEmail: string;
+  }> = [];
+  const nameToFirstKey = new Map<string, number>();
+  const emailToFirstKey = new Map<string, number>();
+  const authorKeyDisplayCounts = new Map<string, Map<string, number>>();
+  const ufParent: number[] = [];
+
+  const findRoot = (x: number): number => {
+    let cur = x;
+    while (ufParent[cur] !== cur) {
+      ufParent[cur] = ufParent[ufParent[cur]!]!;
+      cur = ufParent[cur]!;
+    }
+    return cur;
+  };
+  const unionNodes = (a: number, b: number): void => {
+    const ra = findRoot(a);
+    const rb = findRoot(b);
+    if (ra !== rb) {
+      ufParent[rb] = ra;
+    }
+  };
+  const normalizeAuthorName = (raw: string): string =>
+    raw
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .toLowerCase();
+
   let currentHash = "";
   let currentAuthor = "";
+  let currentEmail = "";
   let currentDate = "";
   let currentCommitFiles = new Set<string>();
 
@@ -300,7 +337,8 @@ export function mineGitHistory(
       const parts = line.slice(3).split("\t");
       currentHash = parts[0] ?? "";
       currentAuthor = (parts[1] ?? "unknown").trim() || "unknown";
-      currentDate = parts[2] ?? "";
+      currentEmail = (parts[2] ?? "").trim().toLowerCase();
+      currentDate = parts[3] ?? "";
       continue;
     }
 
@@ -352,7 +390,39 @@ export function mineGitHistory(
     if (!currentCommitFiles.has(resolvedPath)) {
       currentCommitFiles.add(resolvedPath);
       stat.commitCount += 1;
-      stat.authors.add(currentAuthor);
+      const normName = normalizeAuthorName(currentAuthor);
+      const normEmail = currentEmail;
+      const nodeIdx = ufParent.length;
+      ufParent.push(nodeIdx);
+      if (normName.length > 0) {
+        const existingNameIdx = nameToFirstKey.get(normName);
+        if (existingNameIdx !== undefined) {
+          unionNodes(existingNameIdx, nodeIdx);
+        } else {
+          nameToFirstKey.set(normName, nodeIdx);
+        }
+      }
+      if (normEmail.length > 0) {
+        const existingEmailIdx = emailToFirstKey.get(normEmail);
+        if (existingEmailIdx !== undefined) {
+          unionNodes(existingEmailIdx, nodeIdx);
+        } else {
+          emailToFirstKey.set(normEmail, nodeIdx);
+        }
+      }
+      const identityKey = `${normName}|${normEmail}`;
+      let counts = authorKeyDisplayCounts.get(identityKey);
+      if (!counts) {
+        counts = new Map<string, number>();
+        authorKeyDisplayCounts.set(identityKey, counts);
+      }
+      counts.set(currentAuthor, (counts.get(currentAuthor) ?? 0) + 1);
+      rawAuthorRecords.push({
+        file: resolvedPath,
+        rawName: currentAuthor,
+        normName,
+        normEmail
+      });
       if (stat.lastChangedAt === null && currentDate) {
         stat.lastChangedAt = currentDate;
       }
@@ -365,6 +435,34 @@ export function mineGitHistory(
   }
 
   flushCommitForCoChange();
+
+  // Resolve canonical author display name per merged Union-Find component
+  const componentDisplayCounts = new Map<number, Map<string, number>>();
+  for (let idx = 0; idx < rawAuthorRecords.length; idx += 1) {
+    const rec = rawAuthorRecords[idx]!;
+    const root = findRoot(idx);
+    let counts = componentDisplayCounts.get(root);
+    if (!counts) {
+      counts = new Map<string, number>();
+      componentDisplayCounts.set(root, counts);
+    }
+    counts.set(rec.rawName, (counts.get(rec.rawName) ?? 0) + 1);
+  }
+  const canonicalByRoot = new Map<number, string>();
+  for (const [root, counts] of componentDisplayCounts.entries()) {
+    const best = [...counts.entries()].sort(
+      (a, b) => b[1] - a[1] || compareStringsDeterministic(a[0], b[0])
+    )[0];
+    canonicalByRoot.set(root, best ? best[0] : "unknown");
+  }
+  for (let idx = 0; idx < rawAuthorRecords.length; idx += 1) {
+    const rec = rawAuthorRecords[idx]!;
+    const stat = statsByFile.get(rec.file);
+    const canonical = canonicalByRoot.get(findRoot(idx));
+    if (stat && canonical) {
+      stat.authors.add(canonical);
+    }
+  }
 
   const gitStats: Record<string, FileGitStats> = {};
   for (const file of graphFiles) {

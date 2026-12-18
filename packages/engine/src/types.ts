@@ -183,6 +183,7 @@ export interface SymbolNode {
   startLine: number;
   endLine: number;
   exported: boolean;
+  complexity: number;
 }
 
 export interface DependencyEdge {
