@@ -41,17 +41,17 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
   }, [analysis]);
 
   return (
-    <div className="h-full space-y-4 overflow-y-auto pr-1 text-xs">
+    <div className="h-full space-y-4 overflow-y-auto pr-1 text-[13px]">
       {/* Honest Warnings */}
       {analysis.warnings.length > 0 && (
         <section className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
           <h3 className="font-semibold text-amber-200">
             Analysis Warnings ({analysis.warnings.length})
           </h3>
-          <ul className="mt-1.5 space-y-1 text-[11px] text-amber-100/90">
+          <ul className="mt-1.5 space-y-1 text-xs text-amber-100">
             {analysis.warnings.slice(0, 10).map((w, i) => (
               <li key={i}>
-                <code className="font-mono text-amber-300">{w.code}</code>:{" "}
+                <code className="font-mono text-amber-200">{w.code}</code>:{" "}
                 {w.message}
               </li>
             ))}
@@ -65,12 +65,12 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
           Top Hotspots (Churn × Complexity)
         </h3>
         {hotspots.length === 0 ? (
-          <p className="mt-1 text-slate-400">
+          <p className="mt-1 text-slate-300">
             No Git hotspot rankings available (Git history unavailable or no churn).
           </p>
         ) : (
-          <table className="mt-2 w-full text-left text-[11px]">
-            <thead className="border-b border-slate-800 text-slate-400">
+          <table className="mt-2 w-full text-left text-[13px]">
+            <thead className="border-b border-slate-800 text-xs text-slate-300">
               <tr>
                 <th className="py-1">File</th>
                 <th className="py-1 text-right">Commits</th>
@@ -91,9 +91,9 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
                       {h.file}
                     </button>
                   </td>
-                  <td className="py-1.5 text-right text-slate-300">{h.commits}</td>
-                  <td className="py-1.5 text-right text-slate-300">{h.churn}</td>
-                  <td className="py-1.5 text-right text-slate-300">{h.complexity}</td>
+                  <td className="py-1.5 text-right text-slate-200">{h.commits}</td>
+                  <td className="py-1.5 text-right text-slate-200">{h.churn}</td>
+                  <td className="py-1.5 text-right text-slate-200">{h.complexity}</td>
                   <td className="py-1.5 text-right font-semibold text-orange-300">
                     {h.score.toLocaleString()}
                   </td>
@@ -109,11 +109,11 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
         <h3 className="font-semibold text-slate-100">
           Hidden Co-Change Coupling (No Import Edge)
         </h3>
-        <p className="mt-0.5 text-[11px] text-slate-400">
+        <p className="mt-0.5 text-xs text-slate-300">
           Non-sibling cross-module pairs are ranked ahead of sibling-pattern files.
         </p>
         {couplings.length === 0 ? (
-          <p className="mt-1.5 text-slate-400">
+          <p className="mt-1.5 text-slate-300">
             No qualifying hidden co-change pairs detected.
           </p>
         ) : (
@@ -123,7 +123,7 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
                 key={`${c.fileA}|${c.fileB}`}
                 className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950 px-2.5 py-1.5"
               >
-                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
                   <button
                     type="button"
                     onClick={() => onSelectFile(c.fileA)}
@@ -131,7 +131,7 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
                   >
                     {c.fileA}
                   </button>
-                  <span className="text-slate-500">↔</span>
+                  <span className="text-slate-400">↔</span>
                   <button
                     type="button"
                     onClick={() => onSelectFile(c.fileB)}
@@ -140,12 +140,12 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
                     {c.fileB}
                   </button>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <div className="flex items-center gap-2 text-xs text-slate-300">
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] ${
+                    className={`rounded px-2 py-0.5 text-xs ${
                       c.siblingPattern
-                        ? "bg-amber-500/15 text-amber-300"
-                        : "bg-sky-500/15 text-sky-300"
+                        ? "bg-amber-500/15 text-amber-200"
+                        : "bg-sky-500/15 text-sky-200"
                     }`}
                   >
                     {c.siblingPattern ? "sibling-pattern" : "cross-module"}
@@ -160,8 +160,8 @@ export function OverviewPanel({ analysis, onSelectFile }: OverviewPanelProps) {
       </section>
 
       {/* Methodology & Limitations */}
-      <section className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-[11px] text-slate-400">
-        <h3 className="font-semibold text-slate-200">
+      <section className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-[13px] text-slate-300">
+        <h3 className="font-semibold text-slate-100">
           Static &amp; Git Methodology Notes
         </h3>
         <p className="mt-1">{analysis.callResolutionNote}</p>

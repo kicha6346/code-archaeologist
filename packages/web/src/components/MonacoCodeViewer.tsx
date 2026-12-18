@@ -126,7 +126,7 @@ export function MonacoCodeViewer({
     return (
       <div
         data-testid="code-viewer-fallback"
-        className="h-full overflow-auto rounded border border-slate-800 bg-slate-950 p-3 font-mono text-xs"
+        className="h-full overflow-auto rounded border border-slate-800 bg-slate-950 p-3 font-mono text-[13px]"
       >
         {lines.map((line, idx) => {
           const lineNo = idx + 1;
@@ -165,7 +165,7 @@ export function MonacoCodeViewer({
         options={{
           readOnly: true,
           minimap: { enabled: false },
-          fontSize: 12,
+          fontSize: 13,
           scrollBeyondLastLine: false,
           lineNumbers: "on",
           renderLineHighlight: "gutter"

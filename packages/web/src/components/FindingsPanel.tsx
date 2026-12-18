@@ -14,10 +14,15 @@ interface FindingsNodeFilter {
 interface FindingsPanelProps {
   findings: readonly Finding[];
   selectedFindingId: string | null;
+  selectedEvidenceIndex: number;
   nodeFilter?: FindingsNodeFilter | null;
   onClearNodeFilter?: () => void;
   onSelectFinding?: (finding: Finding) => void;
-  onSelectEvidence: (finding: Finding, evidence: Evidence) => void;
+  onSelectEvidence: (
+    finding: Finding,
+    evidence: Evidence,
+    evidenceIndex: number
+  ) => void;
 }
 
 function findingMatchesFiles(
@@ -52,6 +57,7 @@ const KIND_LABELS: Record<FindingKind | "all", string> = {
 export function FindingsPanel({
   findings,
   selectedFindingId,
+  selectedEvidenceIndex,
   nodeFilter,
   onClearNodeFilter,
   onSelectFinding,
@@ -75,7 +81,11 @@ export function FindingsPanel({
       if (confidenceFilter !== "all" && f.confidence !== confidenceFilter) {
         return false;
       }
-      if (q.length > 0 && !f.claim.toLowerCase().includes(q) && !f.id.toLowerCase().includes(q)) {
+      if (
+        q.length > 0 &&
+        !f.claim.toLowerCase().includes(q) &&
+        !f.id.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -84,12 +94,12 @@ export function FindingsPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-1.5">
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1.5 text-[13px]">
         <select
           aria-label="Filter findings by kind"
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value as FindingKind | "all")}
-          className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200"
+          className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
         >
           {(Object.keys(KIND_LABELS) as Array<FindingKind | "all">).map((k) => (
             <option key={k} value={k}>
@@ -104,7 +114,7 @@ export function FindingsPanel({
           onChange={(e) =>
             setConfidenceFilter(e.target.value as Confidence | "all")
           }
-          className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200"
+          className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
         >
           <option value="all">All Confidence</option>
           <option value="confirmed">Confirmed only</option>
@@ -117,22 +127,23 @@ export function FindingsPanel({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search claims..."
-          className="min-w-[120px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200 placeholder:text-slate-500"
+          className="min-w-[120px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100 placeholder:text-slate-400"
         />
-        <span className="text-[11px] text-slate-400">{filtered.length} shown</span>
+        <span className="text-xs text-slate-300">{filtered.length} shown</span>
       </div>
 
       {nodeFilter && (
-        <div className="flex shrink-0 items-center justify-between gap-2 rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] text-sky-200">
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs text-sky-200">
           <span className="truncate">
-            Filtered to graph node <code className="font-mono">{nodeFilter.label}</code>{" "}
-            ({filtered.length} {filtered.length === 1 ? "finding" : "findings"})
+            Filtered to graph node{" "}
+            <code className="font-mono text-sky-100">{nodeFilter.label}</code> (
+            {filtered.length} {filtered.length === 1 ? "finding" : "findings"})
           </span>
           {onClearNodeFilter && (
             <button
               type="button"
               onClick={onClearNodeFilter}
-              className="shrink-0 rounded border border-sky-500/40 px-1.5 py-0.5 text-[10px] hover:bg-sky-500/20"
+              className="shrink-0 rounded border border-sky-500/50 px-2 py-0.5 text-xs text-sky-100 hover:bg-sky-500/20"
             >
               Show all
             </button>
@@ -145,7 +156,7 @@ export function FindingsPanel({
         className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1"
       >
         {filtered.length === 0 ? (
-          <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-xs text-slate-400">
+          <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-[13px] text-slate-300">
             No findings match the current filters.
           </div>
         ) : (
@@ -155,16 +166,16 @@ export function FindingsPanel({
               <article
                 key={f.id}
                 onClick={() => onSelectFinding?.(f)}
-                className={`cursor-pointer rounded-lg border p-2.5 text-xs transition ${
+                className={`cursor-pointer rounded-lg border p-2.5 text-[13px] transition ${
                   isSelected
-                    ? "border-sky-500/80 bg-slate-900 ring-1 ring-sky-500/30"
+                    ? "border-sky-400 bg-slate-900 ring-1 ring-sky-400/40"
                     : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                      className={`rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wide ${
                         f.confidence === "confirmed"
                           ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                           : "border border-amber-500/40 bg-amber-500/15 text-amber-300"
@@ -172,19 +183,28 @@ export function FindingsPanel({
                     >
                       {f.confidence}
                     </span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-200">
                       {f.kind}
                     </span>
                   </div>
+                  {isSelected && f.evidence.length > 1 && (
+                    <span className="text-xs font-medium text-sky-300">
+                      Evidence {Math.min(selectedEvidenceIndex + 1, f.evidence.length)} of{" "}
+                      {f.evidence.length}
+                    </span>
+                  )}
                 </div>
 
-                <p className="mt-1 font-medium text-slate-100">{f.claim}</p>
-                <p className="mt-0.5 text-[11px] text-slate-400">
+                <p className="mt-1.5 font-medium leading-snug text-slate-100">
+                  {f.claim}
+                </p>
+                <p className="mt-1 text-xs leading-snug text-slate-300">
                   {f.confidenceReason}
                 </p>
 
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   {f.evidence.map((ev, idx) => {
+                    const isActiveEvidence = isSelected && idx === selectedEvidenceIndex;
                     if (ev.source === "code") {
                       return (
                         <button
@@ -192,9 +212,13 @@ export function FindingsPanel({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSelectEvidence(f, ev);
+                            onSelectEvidence(f, ev, idx);
                           }}
-                          className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-left font-mono text-[11px] text-sky-300 hover:bg-sky-500/20"
+                          className={`rounded border px-2 py-0.5 text-left font-mono text-xs transition ${
+                            isActiveEvidence
+                              ? "border-sky-300 bg-sky-500/30 text-sky-100 ring-1 ring-sky-400"
+                              : "border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                          }`}
                         >
                           CODE {ev.file}:{ev.startLine}
                           {ev.endLine !== ev.startLine ? `-${ev.endLine}` : ""}
@@ -208,11 +232,20 @@ export function FindingsPanel({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSelectEvidence(f, ev);
+                            onSelectEvidence(f, ev, idx);
                           }}
-                          className="rounded border border-purple-500/40 bg-purple-500/10 px-2 py-0.5 text-left text-[11px] text-purple-200 hover:bg-purple-500/20"
+                          className={`rounded border px-2 py-0.5 text-left text-xs transition ${
+                            isActiveEvidence
+                              ? "border-purple-300 bg-purple-500/30 text-purple-100 ring-1 ring-purple-400"
+                              : "border-purple-500/40 bg-purple-500/10 text-purple-200 hover:bg-purple-500/20"
+                          }`}
                         >
-                          GIT: {ev.summary} ({ev.commits.slice(0, 3).map((c) => c.slice(0, 7)).join(", ")})
+                          GIT: {ev.summary} (
+                          {ev.commits
+                            .slice(0, 3)
+                            .map((c) => c.slice(0, 7))
+                            .join(", ")}
+                          )
                         </button>
                       );
                     }
@@ -222,9 +255,13 @@ export function FindingsPanel({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSelectEvidence(f, ev);
+                          onSelectEvidence(f, ev, idx);
                         }}
-                        className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-left text-[11px] text-slate-300 hover:bg-slate-700"
+                        className={`rounded border px-2 py-0.5 text-left text-xs transition ${
+                          isActiveEvidence
+                            ? "border-slate-300 bg-slate-700 text-slate-100 ring-1 ring-slate-400"
+                            : "border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700"
+                        }`}
                       >
                         METRIC {ev.name}={ev.value} (cutoff {ev.threshold})
                       </button>

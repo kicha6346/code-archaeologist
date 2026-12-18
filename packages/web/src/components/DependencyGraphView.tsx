@@ -1,10 +1,19 @@
-import type {
-  AnalysisResult,
-  FileNode,
-  FileRole
-} from "@code-archaeologist/engine/types";
+import type { AnalysisResult, FileRole } from "@code-archaeologist/engine/types";
 import cytoscape from "cytoscape";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  applySelectionAndNeighborHighlight,
+  buildGraphElements,
+  computeLayeredFolderLayout,
+  fitGraphWithZoomCap,
+  getFolderGroup,
+  layoutExpandedGroupsLandscape,
+  separateTopLevelGroups,
+  syncScreenReadableFonts,
+  type BuildGraphOptions
+} from "./graph-layout.js";
+
+export { buildGraphElements, getFolderGroup, type BuildGraphOptions };
 
 export interface GraphNodeSelection {
   kind: "file" | "folder";
@@ -24,8 +33,6 @@ interface DependencyGraphViewProps {
 }
 
 const ALL_ROLES: readonly FileRole[] = ["source", "test", "example", "config"];
-const MAX_FIT_ZOOM = 1.15;
-const MIN_SCREEN_FONT_PX = 12.5;
 
 type HoverTooltip =
   | {
@@ -60,404 +67,6 @@ type HoverTooltip =
       isCycle: boolean;
     };
 
-export function getFolderGroup(file: FileNode): string {
-  const parts = file.folder === "." ? [] : file.folder.split("/");
-  if (parts.length === 0) {
-    return "(root)";
-  }
-  if (parts.length >= 2) {
-    return `${parts[0]}/${parts[1]}`;
-  }
-  return parts[0]!;
-}
-
-export interface BuildGraphOptions {
-  visibleRoles: Record<FileRole, boolean>;
-  expandedFolders: ReadonlySet<string>;
-  searchQuery: string;
-  selectedFile?: string | null;
-  focusedFiles?: readonly string[];
-}
-
-export function buildGraphElements(
-  analysis: AnalysisResult,
-  options: BuildGraphOptions
-): {
-  elements: cytoscape.ElementDefinition[];
-  visibleFiles: FileNode[];
-  folderGroups: Array<[string, FileNode[]]>;
-  effectiveExpanded: ReadonlySet<string>;
-  hasExpandedGroups: boolean;
-} {
-  const cycleNodes = new Set<string>();
-  const cycleEdges = new Set<string>();
-  for (const cycle of analysis.cycles) {
-    for (let i = 0; i < cycle.files.length; i += 1) {
-      cycleNodes.add(cycle.files[i]!);
-      if (i + 1 < cycle.files.length) {
-        cycleEdges.add(`${cycle.files[i]}->${cycle.files[i + 1]}`);
-      }
-    }
-  }
-
-  const hotspotScoreByFile = new Map<string, number>();
-  let maxScore = 1;
-  for (const f of analysis.files) {
-    const churn = analysis.gitStats[f.path]?.churn ?? 0;
-    const score = churn * f.complexity;
-    hotspotScoreByFile.set(f.path, score);
-    if (score > maxScore) {
-      maxScore = score;
-    }
-  }
-
-  const q = options.searchQuery.trim().toLowerCase();
-  const visibleFiles = analysis.files.filter((f) => {
-    if (!options.visibleRoles[f.role]) {
-      return false;
-    }
-    if (q.length > 0) {
-      return f.path.toLowerCase().includes(q);
-    }
-    return true;
-  });
-
-  const groupMap = new Map<string, FileNode[]>();
-  for (const f of visibleFiles) {
-    const group = getFolderGroup(f);
-    const list = groupMap.get(group) ?? [];
-    list.push(f);
-    groupMap.set(group, list);
-  }
-  const folderGroups = [...groupMap.entries()].sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0
-  );
-
-  const effectiveExpanded =
-    q.length > 0
-      ? new Set(folderGroups.map(([name]) => name))
-      : options.expandedFolders;
-
-  const focusedSet = new Set(options.focusedFiles ?? []);
-  const elements: cytoscape.ElementDefinition[] = [];
-  const fileToFolder = new Map<string, string>();
-  const visibleFileSet = new Set(visibleFiles.map((f) => f.path));
-  let hasExpandedGroups = false;
-
-  for (const [folderName, files] of folderGroups) {
-    const isExpanded = effectiveExpanded.has(folderName);
-    const maxHotspot = files.reduce(
-      (m, f) => Math.max(m, hotspotScoreByFile.get(f.path) ?? 0),
-      0
-    );
-    const hasCycle = files.some((f) => cycleNodes.has(f.path));
-    const totalComplexity = files.reduce((sum, f) => sum + f.complexity, 0);
-    const totalCommits = files.reduce(
-      (sum, f) => sum + (analysis.gitStats[f.path]?.commitCount ?? 0),
-      0
-    );
-    const roleCounts = new Map<FileRole, number>();
-    for (const f of files) {
-      roleCounts.set(f.role, (roleCounts.get(f.role) ?? 0) + 1);
-    }
-    const rolesSummary = [...roleCounts.entries()]
-      .map(([r, c]) => `${r} (${c})`)
-      .join(", ");
-
-    if (!isExpanded) {
-      const nodeId = `folder:${folderName}`;
-      const label = `${folderName} (${files.length})`;
-      const heat = Math.min(1, maxHotspot / maxScore);
-      const nodeWidth = Math.max(
-        142,
-        Math.min(270, Math.round(label.length * 8.6 + 34))
-      );
-      const nodeHeight = Math.round(40 + heat * 10);
-      for (const f of files) {
-        fileToFolder.set(f.path, nodeId);
-      }
-      elements.push({
-        data: {
-          id: nodeId,
-          label,
-          nodeWidth,
-          nodeHeight,
-          nodeType: "collapsed-folder",
-          folderName,
-          fileCount: files.length,
-          filePaths: files.map((f) => f.path),
-          rolesSummary,
-          complexity: totalComplexity,
-          commits: totalCommits,
-          hasCycle: hasCycle ? "yes" : "no",
-          focused: files.some((f) => focusedSet.has(f.path)) ? "yes" : "no",
-          heat
-        }
-      });
-    } else {
-      hasExpandedGroups = true;
-      const parentId = `group:${folderName}`;
-      elements.push({
-        data: {
-          id: parentId,
-          label: `${folderName} (${files.length})`,
-          nodeType: "expanded-group",
-          folderName,
-          fileCount: files.length
-        }
-      });
-      for (const f of files) {
-        fileToFolder.set(f.path, f.path);
-        const score = hotspotScoreByFile.get(f.path) ?? 0;
-        const heat = score / maxScore;
-        const shortName =
-          folderName !== "(root)" && f.path.startsWith(`${folderName}/`)
-            ? f.path.slice(folderName.length + 1)
-            : (f.path.split("/").slice(-1)[0] ?? f.path);
-        const stats = analysis.gitStats[f.path];
-        elements.push({
-          data: {
-            id: f.path,
-            parent: parentId,
-            label: shortName,
-            fullPath: f.path,
-            folderName,
-            nodeType: "file",
-            role: f.role,
-            complexity: f.complexity,
-            commits: stats?.commitCount ?? 0,
-            churn: stats?.churn ?? 0,
-            selected: f.path === options.selectedFile ? "yes" : "no",
-            focused: focusedSet.has(f.path) ? "yes" : "no",
-            hasCycle: cycleNodes.has(f.path) ? "yes" : "no",
-            size: Math.round(28 + heat * 26),
-            heat
-          }
-        });
-      }
-    }
-  }
-
-  const addedEdges = new Map<
-    string,
-    { source: string; target: string; count: number; isCycle: boolean }
-  >();
-
-  for (const edge of analysis.edges) {
-    if (edge.kind !== "import") {
-      continue;
-    }
-    if (!visibleFileSet.has(edge.fromFile) || !visibleFileSet.has(edge.toFile)) {
-      continue;
-    }
-    const source = fileToFolder.get(edge.fromFile);
-    const target = fileToFolder.get(edge.toFile);
-    if (!source || !target || source === target) {
-      continue;
-    }
-    const key = `${source}->${target}`;
-    const isCycle = cycleEdges.has(`${edge.fromFile}->${edge.toFile}`);
-    const existing = addedEdges.get(key);
-    if (existing) {
-      existing.count += 1;
-      existing.isCycle = existing.isCycle || isCycle;
-    } else {
-      addedEdges.set(key, { source, target, count: 1, isCycle });
-    }
-  }
-
-  for (const [key, e] of addedEdges.entries()) {
-    const edgeWidth = Number(
-      (1.6 + Math.min(6.4, Math.sqrt(e.count) * 1.35)).toFixed(2)
-    );
-    const hoverLabel = e.count === 1 ? "1 import" : `${e.count} imports`;
-    elements.push({
-      data: {
-        id: `edge:${key}`,
-        source: e.source,
-        target: e.target,
-        count: e.count,
-        edgeWidth,
-        hoverLabel,
-        isCycle: e.isCycle ? "yes" : "no"
-      }
-    });
-  }
-
-  return {
-    elements,
-    visibleFiles,
-    folderGroups,
-    effectiveExpanded,
-    hasExpandedGroups
-  };
-}
-
-/**
- * Arrange collapsed folders in balanced top-to-bottom dependency tiers
- * (entry adapters at top, shared hubs/foundations below) so dense repos
- * fit within the canvas at readable zoom without hairball clustering.
- */
-function computeLayeredFolderLayout(
-  cy: cytoscape.Core
-): cytoscape.LayoutOptions {
-  const nodes = cy.nodes().toArray();
-  const count = nodes.length;
-  if (count <= 1) {
-    return { name: "grid", animate: false, fit: false, padding: 36 };
-  }
-
-  // Compute flow score and include each node's actual rendered width so adjacent pills never touch.
-  const scored = nodes
-    .map((n) => {
-      const inDeg = n.indegree(false);
-      const outDeg = n.outdegree(false);
-      const label = String(n.data("label") ?? n.id());
-      const width = Number(n.data("nodeWidth") ?? 160);
-      const flowScore = inDeg * 1.4 - outDeg;
-      return { id: n.id(), inDeg, outDeg, flowScore, label, width };
-    })
-    .sort((a, b) =>
-      a.flowScore !== b.flowScore
-        ? a.flowScore - b.flowScore
-        : a.label.localeCompare(b.label)
-    );
-
-  const maxPerRow = count <= 3 ? 1 : count <= 8 ? 3 : 4;
-  const rows: Array<typeof scored> = [];
-  for (let i = 0; i < scored.length; i += maxPerRow) {
-    rows.push(scored.slice(i, i + maxPerRow));
-  }
-
-  const colGap = count <= 6 ? 40 : 28;
-  const rowSpacing = count <= 3 ? 120 : 104;
-  const positions: Record<string, { x: number; y: number }> = {};
-
-  rows.forEach((row, rowIdx) => {
-    const totalRowWidth =
-      row.reduce((sum, item) => sum + item.width, 0) +
-      Math.max(0, row.length - 1) * colGap;
-    const staggerX = rows.length > 2 && rowIdx % 2 === 1 ? 26 : 0;
-    const y = rowIdx * rowSpacing;
-    let cursorX = -totalRowWidth / 2 + staggerX;
-    for (const item of row) {
-      positions[item.id] = {
-        x: cursorX + item.width / 2,
-        y
-      };
-      cursorX += item.width + colGap;
-    }
-  });
-
-  return {
-    name: "preset",
-    positions,
-    animate: false,
-    fit: false,
-    padding: 28
-  } as cytoscape.LayoutOptions;
-}
-
-/**
- * Scale node font sizes dynamically relative to current zoom so rendered
- * label text stays >= 12px on screen even when viewing dense folder graphs.
- */
-function syncScreenReadableFonts(cy: cytoscape.Core): void {
-  const zoom = Math.max(0.4, cy.zoom());
-  const folderFont = Math.min(18, Math.max(13, Math.ceil(MIN_SCREEN_FONT_PX / zoom)));
-  const fileFont = Math.min(20, Math.max(12.5, Math.ceil(MIN_SCREEN_FONT_PX / zoom)));
-  const edgeFont = Math.min(18, Math.max(12, Math.ceil(12 / zoom)));
-
-  cy.nodes('[nodeType="collapsed-folder"]').style("font-size", folderFont);
-  cy.nodes('[nodeType="expanded-group"]').style("font-size", fileFont);
-  cy.nodes('[nodeType="file"]').style("font-size", fileFont);
-  cy.edges().style("font-size", edgeFont);
-}
-
-function fitGraphWithZoomCap(
-  cy: cytoscape.Core,
-  target?: cytoscape.CollectionReturnValue
-): void {
-  const nodes = target && target.length > 0 ? target : cy.nodes();
-  if (nodes.length === 0) {
-    return;
-  }
-  cy.resize();
-  cy.fit(nodes, 42);
-  if (cy.zoom() > MAX_FIT_ZOOM) {
-    cy.zoom(MAX_FIT_ZOOM);
-    if (!target || target.length === 0) {
-      cy.center();
-    } else {
-      cy.center(nodes);
-    }
-  }
-  syncScreenReadableFonts(cy);
-}
-
-function applySelectionAndNeighborHighlight(
-  cy: cytoscape.Core,
-  activeNodeId: string | null,
-  focusedFileIds: readonly string[],
-  selectedFile: string | null,
-  selectedFolder: string | null
-): void {
-  cy.elements().removeClass(
-    "dimmed neighbor active-edge selected-node focused-node"
-  );
-
-  // Persistent visual states for selected node and finding-focused files
-  if (selectedFile) {
-    cy.getElementById(selectedFile).addClass("selected-node");
-  }
-  if (selectedFolder) {
-    cy.getElementById(`folder:${selectedFolder}`).addClass("selected-node");
-  }
-  const focusedSet = new Set(focusedFileIds);
-  for (const filePath of focusedSet) {
-    const fileEl = cy.getElementById(filePath);
-    if (fileEl.length > 0) {
-      fileEl.addClass("focused-node");
-    }
-  }
-
-  // Spotlight either the currently hovered/selected single node OR the finding target set
-  if (activeNodeId) {
-    const activeNode = cy.getElementById(activeNodeId);
-    if (activeNode.length > 0 && activeNode.isNode()) {
-      const connectedEdges = activeNode.connectedEdges();
-      const neighbors = connectedEdges.connectedNodes();
-      const keepNodes = activeNode.union(neighbors).union(activeNode.parent());
-      cy.nodes().difference(keepNodes).addClass("dimmed");
-      cy.edges().difference(connectedEdges).addClass("dimmed");
-      neighbors.addClass("neighbor");
-      connectedEdges.addClass("active-edge");
-      return;
-    }
-  }
-
-  if (focusedSet.size > 0) {
-    let focusNodes = cy.collection();
-    for (const filePath of focusedSet) {
-      const n = cy.getElementById(filePath);
-      if (n.length > 0) {
-        focusNodes = focusNodes.union(n);
-      }
-    }
-    if (focusNodes.length > 0) {
-      const internalEdges = focusNodes.edgesWith(focusNodes);
-      const relatedEdges =
-        internalEdges.length > 0 ? internalEdges : focusNodes.connectedEdges();
-      const keepNodes = focusNodes
-        .union(relatedEdges.connectedNodes())
-        .union(focusNodes.parents());
-      cy.nodes().difference(keepNodes).addClass("dimmed");
-      cy.edges().difference(relatedEdges).addClass("dimmed");
-      relatedEdges.addClass("active-edge");
-    }
-  }
-}
-
 export function DependencyGraphView({
   analysis,
   selectedFile,
@@ -485,7 +94,6 @@ export function DependencyGraphView({
   const [foldersOpen, setFoldersOpen] = useState<boolean>(false);
   const [tooltip, setTooltip] = useState<HoverTooltip | null>(null);
 
-  // Reset collapsed state when switching repo
   useEffect(() => {
     setExpandedFolders(new Set());
     setSearchQuery("");
@@ -493,7 +101,7 @@ export function DependencyGraphView({
     setTooltip(null);
   }, [analysis.repoPath]);
 
-  // Expand parent folders whenever a finding asks to focus specific files
+  // Auto-expand folders and roles needed to reveal focused finding/impact files
   useEffect(() => {
     if (focusRequestId === 0 || focusedFiles.length === 0) {
       return;
@@ -536,7 +144,6 @@ export function DependencyGraphView({
     }
   }, [focusRequestId, focusedFiles, analysis.files]);
 
-  // Close Folders dropdown on outside click or Escape
   useEffect(() => {
     if (!foldersOpen) {
       return;
@@ -578,14 +185,14 @@ export function DependencyGraphView({
     [analysis, visibleRoles, expandedFolders, searchQuery]
   );
 
-  // Keep latest callbacks in refs so Cytoscape isn't torn down on parent re-renders
   const callbacksRef = useRef({
     onSelectFile,
     onSelectFolder,
     onClearSelection,
     selectedFile,
     selectedFolder,
-    focusedFiles
+    focusedFiles,
+    focusRequestId
   });
   callbacksRef.current = {
     onSelectFile,
@@ -593,7 +200,8 @@ export function DependencyGraphView({
     onClearSelection,
     selectedFile,
     selectedFolder,
-    focusedFiles
+    focusedFiles,
+    focusRequestId
   };
 
   useEffect(() => {
@@ -658,7 +266,7 @@ export function DependencyGraphView({
             "border-style": "dashed",
             "border-color": "#475569",
             label: "data(label)",
-            color: "#cbd5e1",
+            color: "#e2e8f0",
             "font-size": 13,
             "font-weight": "bold",
             "min-zoomed-font-size": 0,
@@ -669,7 +277,7 @@ export function DependencyGraphView({
             "text-background-opacity": 0.9,
             "text-background-shape": "roundrectangle",
             "text-background-padding": "3px",
-            padding: "20px"
+            padding: "24px"
           }
         },
         {
@@ -730,6 +338,17 @@ export function DependencyGraphView({
           selector: "node.dimmed",
           style: {
             opacity: 0.22
+          }
+        },
+        {
+          // Non-neighbor file nodes collapse to clean unlabeled dots so focused neighbors stay legible
+          selector: 'node[nodeType="file"].dimmed',
+          style: {
+            label: "",
+            width: 14,
+            height: 14,
+            "border-width": 1,
+            opacity: 0.28
           }
         },
         {
@@ -797,25 +416,22 @@ export function DependencyGraphView({
       ]
     });
 
-    const layout = cy.layout(
-      !hasExpandedGroups
-        ? computeLayeredFolderLayout(cy)
-        : ({
-            name: "cose",
-            animate: false,
-            fit: false,
-            nodeDimensionsIncludeLabels: true,
-            nestingFactor: 0.15,
-            nodeOverlap: 36,
-            nodeRepulsion: () => 36000,
-            idealEdgeLength: () => 155,
-            padding: 36
-          } as cytoscape.LayoutOptions)
-    );
-    layout.run();
+    const runLayout = () => {
+      if (!hasExpandedGroups) {
+        cy.layout(computeLayeredFolderLayout(cy)).run();
+      } else {
+        layoutExpandedGroupsLandscape(cy);
+        separateTopLevelGroups(cy);
+      }
+    };
 
+    runLayout();
     fitGraphWithZoomCap(cy);
+
     const rafId = requestAnimationFrame(() => {
+      if (!hasExpandedGroups) {
+        runLayout();
+      }
       fitGraphWithZoomCap(cy);
     });
 
@@ -823,19 +439,54 @@ export function DependencyGraphView({
       syncScreenReadableFonts(cy);
     });
 
+    let lastW = container.clientWidth;
+    let lastH = container.clientHeight;
     const observer =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => fitGraphWithZoomCap(cy))
+        ? new ResizeObserver(() => {
+            const w = container.clientWidth;
+            const h = container.clientHeight;
+            if (Math.abs(w - lastW) > 24 || Math.abs(h - lastH) > 24) {
+              lastW = w;
+              lastH = h;
+              if (!hasExpandedGroups) {
+                runLayout();
+              }
+            }
+            const c = callbacksRef.current;
+            if (c.focusRequestId > 0 && c.focusedFiles.length > 0) {
+              let target = cy.collection();
+              for (const fp of c.focusedFiles) {
+                const n = cy.getElementById(fp);
+                if (n.length > 0) {
+                  target = target.union(n);
+                }
+              }
+              if (target.length > 0) {
+                const frame = target
+                  .union(target.connectedEdges().connectedNodes())
+                  .union(target.parents());
+                fitGraphWithZoomCap(cy, frame);
+                return;
+              }
+            }
+            fitGraphWithZoomCap(cy);
+          })
         : null;
     observer?.observe(container);
 
     const getCurrentActiveId = (): string | null => {
       const c = callbacksRef.current;
-      return (
-        hoveredNodeIdRef.current ??
-        c.selectedFile ??
-        (c.selectedFolder ? `folder:${c.selectedFolder}` : null)
-      );
+      if (hoveredNodeIdRef.current) {
+        return hoveredNodeIdRef.current;
+      }
+      if (c.focusRequestId > 0 && c.selectedFile) {
+        return c.selectedFile;
+      }
+      if (c.selectedFolder) {
+        return `folder:${c.selectedFolder}`;
+      }
+      return null;
     };
 
     cy.on("mouseover", "node", (evt) => {
@@ -997,7 +648,7 @@ export function DependencyGraphView({
     };
   }, [elements, highlightCycles, hasExpandedGroups]);
 
-  // Sync visual highlights without re-running layout on clicks
+  // Sync spotlight highlight without destroying layout when selection changes
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) {
@@ -1005,18 +656,18 @@ export function DependencyGraphView({
     }
     const activeId =
       hoveredNodeIdRef.current ??
-      selectedFile ??
+      (focusRequestId > 0 ? selectedFile : null) ??
       (selectedFolder ? `folder:${selectedFolder}` : null);
     applySelectionAndNeighborHighlight(
       cy,
       activeId,
-      focusedFiles,
+      focusRequestId > 0 ? focusedFiles : [],
       selectedFile,
       selectedFolder
     );
-  }, [elements, selectedFile, selectedFolder, focusedFiles]);
+  }, [elements, selectedFile, selectedFolder, focusedFiles, focusRequestId]);
 
-  // Zoom smoothly to focused files when clicking a finding or Start-here item
+  // Zoom with padding cleanly onto highlighted target + neighbors on Finding / Impact focus
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || focusRequestId === 0 || focusedFiles.length === 0) {
@@ -1031,11 +682,11 @@ export function DependencyGraphView({
         }
       }
       if (target.length > 0) {
-        // Include direct neighbors when focusing small 1-2 node targets so zoom gives context without clipping
-        const frame =
-          target.length <= 2
-            ? target.union(target.connectedEdges().connectedNodes().filter('[nodeType="file"]'))
-            : target;
+        const neighborFiles = target
+          .connectedEdges()
+          .connectedNodes()
+          .filter('[nodeType="file"]');
+        const frame = target.union(neighborFiles);
         fitGraphWithZoomCap(cy, frame);
       }
     });
@@ -1048,7 +699,7 @@ export function DependencyGraphView({
   return (
     <div className="flex h-full min-h-0 flex-col gap-1.5">
       {/* Compact single-row toolbar */}
-      <div className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-xs">
+      <div className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-[13px]">
         <div className="flex flex-wrap items-center gap-1.5">
           <input
             type="search"
@@ -1056,13 +707,13 @@ export function DependencyGraphView({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search files or folders..."
-            className="w-40 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+            className="w-40 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[13px] text-slate-100 placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
           />
           <div className="flex items-center gap-1">
             {ALL_ROLES.map((role) => (
               <label
                 key={role}
-                className="flex cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[11px] capitalize text-slate-300"
+                className="flex cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-xs capitalize text-slate-200"
               >
                 <input
                   type="checkbox"
@@ -1075,7 +726,7 @@ export function DependencyGraphView({
               </label>
             ))}
           </div>
-          <label className="flex cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[11px] text-slate-300">
+          <label className="flex cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-xs text-slate-200">
             <input
               type="checkbox"
               checked={highlightCycles}
@@ -1091,7 +742,7 @@ export function DependencyGraphView({
               type="button"
               aria-expanded={foldersOpen}
               onClick={() => setFoldersOpen((v) => !v)}
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+              className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800"
             >
               Folders ({folderGroups.length}) {foldersOpen ? "▴" : "▾"}
             </button>
@@ -1101,8 +752,8 @@ export function DependencyGraphView({
                 aria-label="Folder groups"
                 className="absolute right-0 top-full z-30 mt-1 max-h-64 w-64 overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-xl"
               >
-                <div className="mb-1 flex items-center justify-between border-b border-slate-800 px-1.5 pb-1 text-[10px] text-slate-400">
-                  <span>Toggle folder expansion</span>
+                <div className="mb-1 flex items-center justify-between border-b border-slate-800 px-1.5 pb-1 text-xs text-slate-300">
+                  <span>Toggle folder</span>
                   <span>{effectiveExpanded.size} expanded</span>
                 </div>
                 {folderGroups.map(([name, files]) => {
@@ -1122,14 +773,14 @@ export function DependencyGraphView({
                           return next;
                         })
                       }
-                      className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] ${
+                      className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs ${
                         expanded
                           ? "bg-sky-500/15 text-sky-200"
-                          : "text-slate-300 hover:bg-slate-800"
+                          : "text-slate-200 hover:bg-slate-800"
                       }`}
                     >
                       <span className="truncate font-mono">{name}</span>
-                      <span className="ml-2 shrink-0 text-[10px] text-slate-400">
+                      <span className="ml-2 shrink-0 text-xs text-slate-300">
                         {files.length} {expanded ? "▾" : "▸"}
                       </span>
                     </button>
@@ -1144,21 +795,21 @@ export function DependencyGraphView({
             onClick={() =>
               setExpandedFolders(new Set(folderGroups.map(([name]) => name)))
             }
-            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
           >
             Expand All
           </button>
           <button
             type="button"
             onClick={() => setExpandedFolders(new Set())}
-            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
           >
             Collapse All
           </button>
         </div>
       </div>
 
-      {/* Cytoscape canvas fills available height (>=55% of viewport height) */}
+      {/* Cytoscape canvas fills >=55% viewport height */}
       <div className="relative min-h-[425px] w-full flex-1 overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
         <div
           ref={containerRef}
@@ -1166,10 +817,36 @@ export function DependencyGraphView({
           className="h-full w-full"
         />
 
-        {/* Selected collapsed-folder quick expand badge */}
+        {visibleFiles.length === 0 && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/90 p-6 text-center text-[13px] text-slate-300">
+            <p>
+              {analysis.files.length === 0
+                ? "No JavaScript or TypeScript source files were found in this repository."
+                : "No graph files match the active role checkboxes or search filter."}
+            </p>
+            {analysis.files.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setVisibleRoles({
+                    source: true,
+                    test: true,
+                    example: true,
+                    config: true
+                  });
+                  setSearchQuery("");
+                }}
+                className="rounded border border-sky-500/50 bg-sky-500/15 px-3 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/25"
+              >
+                Show all roles
+              </button>
+            )}
+          </div>
+        )}
+
         {selectedFolder && !effectiveExpanded.has(selectedFolder) && (
           <div className="absolute left-3 top-3 z-20 flex items-center gap-2 rounded-lg border border-sky-500/50 bg-slate-900/95 px-2.5 py-1.5 text-xs shadow-lg">
-            <span className="font-mono text-sky-300">{selectedFolder}</span>
+            <span className="font-mono text-sky-200">{selectedFolder}</span>
             <button
               type="button"
               onClick={() =>
@@ -1179,58 +856,63 @@ export function DependencyGraphView({
                   return next;
                 })
               }
-              className="rounded bg-sky-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-sky-500"
+              className="rounded bg-sky-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-sky-500"
             >
               Expand folder
             </button>
             <button
               type="button"
               onClick={onClearSelection}
-              className="text-[11px] text-slate-400 hover:text-slate-200"
+              className="text-xs text-slate-300 hover:text-slate-100"
             >
               Clear
             </button>
           </div>
         )}
 
-        {/* Hover Tooltip (path, role, complexity, commits / edge count) */}
         {tooltip && (
           <div
             role="status"
             style={{
-              left: Math.min(Math.max(12, tooltip.x + 14), Math.max(12, containerWidth - 270)),
-              top: Math.min(Math.max(12, tooltip.y + 14), Math.max(12, containerHeight - 115))
+              left: Math.min(
+                Math.max(12, tooltip.x + 14),
+                Math.max(12, containerWidth - 280)
+              ),
+              top: Math.min(
+                Math.max(12, tooltip.y + 14),
+                Math.max(12, containerHeight - 125)
+              )
             }}
-            className="pointer-events-none absolute z-30 w-64 rounded-lg border border-slate-700 bg-slate-900/95 p-2.5 text-[11px] shadow-2xl"
+            className="pointer-events-none absolute z-30 w-68 rounded-lg border border-slate-700 bg-slate-900/95 p-2.5 text-xs shadow-2xl"
           >
             {tooltip.kind === "file" ? (
               <div className="space-y-1">
-                <div className="truncate font-mono font-semibold text-sky-300">
+                <div className="truncate font-mono text-[13px] font-semibold text-sky-300">
                   {tooltip.path}
                 </div>
-                <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-slate-300">
+                <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-slate-200">
                   <span>Role: {tooltip.role}</span>
                   <span>Complexity: {tooltip.complexity}</span>
                   <span>Commits: {tooltip.commits}</span>
                   <span>Churn: {tooltip.churn}</span>
                 </div>
                 {tooltip.hasCycle && (
-                  <div className="text-[10px] font-medium text-rose-300">
+                  <div className="font-medium text-rose-300">
                     Cycle participant
                   </div>
                 )}
               </div>
             ) : tooltip.kind === "folder" ? (
               <div className="space-y-1">
-                <div className="truncate font-mono font-semibold text-sky-300">
+                <div className="truncate font-mono text-[13px] font-semibold text-sky-300">
                   {tooltip.folderName} ({tooltip.fileCount} files)
                 </div>
-                <div className="text-slate-300">Roles: {tooltip.rolesSummary}</div>
-                <div className="flex items-center justify-between text-slate-300">
+                <div className="text-slate-200">Roles: {tooltip.rolesSummary}</div>
+                <div className="flex items-center justify-between text-slate-200">
                   <span>Complexity sum: {tooltip.complexity}</span>
                   <span>Commits: {tooltip.commits}</span>
                 </div>
-                <div className="text-[10px] text-slate-400">
+                <div className="text-slate-300">
                   Click to filter findings · Double-click to expand
                 </div>
               </div>
@@ -1239,7 +921,7 @@ export function DependencyGraphView({
                 <div className="font-mono text-sky-300">
                   {tooltip.source} -&gt; {tooltip.target}
                 </div>
-                <div className="font-medium text-slate-100">
+                <div className="text-[13px] font-medium text-slate-100">
                   {tooltip.count} import {tooltip.count === 1 ? "edge" : "edges"}
                   {tooltip.isCycle ? " (cycle link)" : ""}
                 </div>
@@ -1249,24 +931,32 @@ export function DependencyGraphView({
         )}
       </div>
 
-      {/* Compact single-line Legend */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
+      {/* Explicit Legend */}
+      <div
+        data-testid="graph-legend"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-300"
+      >
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm border-2 border-rose-500 bg-slate-900" />
-            Red border = cycle
+            <span className="inline-block h-1 w-4 rounded bg-sky-400" />
+            Blue = dependency edges of selected file
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-1 w-4 rounded bg-rose-500" />
+            Red = cycle edges
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-gradient-to-r from-sky-500 to-orange-500" />
-            Size / heat = churn × complexity
+            Size/heat = churn × complexity
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-1 w-4 rounded bg-slate-400" />
-            Edge width = import count (hover for count)
+            <span className="inline-block h-1.5 w-4 rounded bg-slate-400" />
+            Width = imports
           </span>
         </div>
         <span>
-          {visibleFiles.length}/{analysis.files.length} files · {folderGroups.length} folders
+          {visibleFiles.length}/{analysis.files.length} files ·{" "}
+          {folderGroups.length} folders
         </span>
       </div>
     </div>
