@@ -1,0 +1,20 @@
+{
+  "name": "code-archaeologist",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "vitest run",
+    "fetch-demos": "node scripts/fetch-demo-targets.mjs",
+    "spike:express": "npm run build -w @code-archaeologist/engine && node packages/engine/dist/spike.js demo-targets/express"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
