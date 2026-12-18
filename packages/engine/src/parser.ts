@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import ts from "typescript";
 import type {
   AnalysisWarning,
+  FileRole,
   ParsedFile,
   RawCallRecord,
   RawExportRecord,
@@ -10,6 +11,36 @@ import type {
   ScannedFile,
   SourceLanguage
 } from "./types.js";
+
+const TEST_DIR_PATTERN =
+  /^(test|tests|__tests__|__mocks__|spec|specs|runtime-tests|e2e|integration-tests)$/i;
+const EXAMPLE_DIR_PATTERN =
+  /^(example|examples|demo|demos|sample|samples|benchmark|benchmarks|perf-measures)$/i;
+const CONFIG_DIR_PATTERN = /^(build|scripts|config)$/i;
+const TEST_FILE_PATTERN = /\.(test|spec)\.(ts|tsx|js|jsx)$/i;
+const CONFIG_FILE_PATTERN = /(^\..*|\.(config|rc))\.(ts|tsx|js|jsx)$/i;
+
+/**
+ * Tags a repository-relative POSIX path with its architectural role so
+ * findings focus on `source` files while `test`/`example` files remain
+ * visible as dependents in change impact analysis.
+ */
+export function classifyFileRole(relPath: string): FileRole {
+  const parts = relPath.split("/");
+  const fileName = parts[parts.length - 1] ?? "";
+  const dirParts = parts.slice(0, -1);
+
+  if (TEST_FILE_PATTERN.test(fileName) || dirParts.some((d) => TEST_DIR_PATTERN.test(d))) {
+    return "test";
+  }
+  if (dirParts.some((d) => EXAMPLE_DIR_PATTERN.test(d))) {
+    return "example";
+  }
+  if (CONFIG_FILE_PATTERN.test(fileName) || dirParts.some((d) => CONFIG_DIR_PATTERN.test(d))) {
+    return "config";
+  }
+  return "source";
+}
 
 function toScriptKind(language: SourceLanguage): ts.ScriptKind {
   switch (language) {
@@ -139,6 +170,21 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
   const calls: RawCallRecord[] = [];
   // Tracks local variable aliases bound to `module.exports` or `exports` (e.g. `var app = exports = module.exports = {}` or `module.exports = req`).
   const cjsExportAliases = new Set<string>();
+  // Tracks `var x = require('./y')` so `module.exports = x` can be recognized as a forwarding re-export.
+  const localRequireIdentifiers = new Map<string, string>();
+
+  function extractRequireSpecifier(expr: ts.Expression | undefined): string | null {
+    if (!expr || !ts.isCallExpression(expr)) {
+      return null;
+    }
+    if (ts.isIdentifier(expr.expression) && expr.expression.text === "require") {
+      const arg = expr.arguments[0];
+      if (arg && ts.isStringLiteralLike(arg)) {
+        return arg.text;
+      }
+    }
+    return null;
+  }
 
   const folderRaw = posix.dirname(file.path);
   const folder = folderRaw === "." ? "." : folderRaw;
@@ -386,6 +432,12 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
               cjsExportAliases.add(chained);
             }
           }
+          if (isTopLevel && decl.initializer) {
+            const reqSpec = extractRequireSpecifier(decl.initializer);
+            if (reqSpec !== null) {
+              localRequireIdentifiers.set(varName, reqSpec);
+            }
+          }
           if (exported) {
             exportsList.push({
               name: varName,
@@ -456,19 +508,36 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
               }
             }
           } else {
-            if (ts.isIdentifier(node.right)) {
-              cjsExportAliases.add(node.right.text);
+            const directReqSpec = extractRequireSpecifier(node.right);
+            const aliasedReqSpec = ts.isIdentifier(node.right)
+              ? localRequireIdentifiers.get(node.right.text) ?? null
+              : null;
+            const forwardedSpec = directReqSpec ?? aliasedReqSpec;
+
+            if (forwardedSpec !== null) {
+              exportsList.push({
+                name: "*",
+                style: "cjs-reexport",
+                isTypeOnly: false,
+                sourceSpecifier: forwardedSpec,
+                line,
+                snippet
+              });
+            } else {
+              if (ts.isIdentifier(node.right)) {
+                cjsExportAliases.add(node.right.text);
+              }
+              const exportedName = ts.isIdentifier(node.right)
+                ? node.right.text
+                : "default";
+              exportsList.push({
+                name: exportedName,
+                style: "cjs-module-exports",
+                isTypeOnly: false,
+                line,
+                snippet
+              });
             }
-            const exportedName = ts.isIdentifier(node.right)
-              ? node.right.text
-              : "default";
-            exportsList.push({
-              name: exportedName,
-              style: "cjs-module-exports",
-              isTypeOnly: false,
-              line,
-              snippet
-            });
           }
         } else if (ts.isIdentifier(targetObj) && targetObj.text === "exports") {
           // exports.foo = ...
@@ -590,6 +659,7 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
     parsed: {
       path: file.path,
       folder,
+      role: classifyFileRole(file.path),
       language: file.language,
       lineCount: file.lineCount,
       complexity: computeComplexity(sourceFile),

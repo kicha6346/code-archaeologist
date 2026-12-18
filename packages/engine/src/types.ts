@@ -7,6 +7,8 @@
 
 export type SourceLanguage = "ts" | "tsx" | "js" | "jsx";
 
+export type FileRole = "source" | "test" | "example" | "config";
+
 export type Confidence = "confirmed" | "possible";
 
 export interface CodeEvidence {
@@ -96,7 +98,8 @@ export type ExportStyle =
   | "esm-reexport"
   | "esm-reexport-all"
   | "cjs-module-exports"
-  | "cjs-named-export";
+  | "cjs-named-export"
+  | "cjs-reexport";
 
 export interface RawExportRecord {
   name: string;
@@ -128,6 +131,7 @@ export interface RawCallRecord {
 export interface ParsedFile {
   path: string;
   folder: string;
+  role: FileRole;
   language: SourceLanguage;
   lineCount: number;
   complexity: number;
@@ -161,11 +165,13 @@ export interface FileNode {
   id: string;
   path: string;
   folder: string;
+  role: FileRole;
   language: SourceLanguage;
   lineCount: number;
   complexity: number;
   isEntryPoint: boolean;
   entryPointReason?: string;
+  reachableFromPackageEntry: boolean;
 }
 
 export interface SymbolNode {
@@ -187,6 +193,27 @@ export interface DependencyEdge {
   toSymbol?: string;
   line: number;
   snippet: string;
+  isTypeOnly?: boolean;
+  resolutionMethod?: "import" | "typechecker" | "static-binding";
+}
+
+export interface CycleRecord {
+  files: string[];
+  roles: FileRole[];
+  edgeEvidence: CodeEvidence[];
+}
+
+export interface DependencyGraph {
+  files: FileNode[];
+  symbols: SymbolNode[];
+  edges: DependencyEdge[];
+  unresolvedImports: UnresolvedImport[];
+  cycles: CycleRecord[];
+  warnings: AnalysisWarning[];
+  unresolvedCallsCount: number;
+  callResolutionNote: string;
+  crossRoleImportEdges: number;
+  crossRoleBreakdown: Record<string, number>;
 }
 
 export type UnresolvedImportReason =

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -173,4 +173,26 @@ describe("scanner and parser (Phase A)", () => {
       { name: "req.get", kind: "method", startLine: 7, endLine: 9, exported: true }
     ]);
   });
+
+  const expressDir = resolve(REPO_ROOT, "demo-targets/express");
+  it.skipIf(!existsSync(expressDir))(
+    "parses demo-targets/express with 142 files, 0 warnings, and lib/response.js as highest complexity",
+    () => {
+      const scan = scanRepository(expressDir);
+      expect(scan.files).toHaveLength(142);
+
+      const warnings = [...scan.warnings];
+      const parsedFiles = scan.files.map((file) => {
+        const res = parseSourceFile(file);
+        warnings.push(...res.warnings);
+        return res.parsed;
+      });
+
+      expect(warnings).toHaveLength(0);
+      const sortedByComplexity = [...parsedFiles].sort(
+        (a, b) => b.complexity - a.complexity
+      );
+      expect(sortedByComplexity[0]?.path).toBe("lib/response.js");
+    }
+  );
 });

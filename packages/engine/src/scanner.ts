@@ -19,7 +19,6 @@ const DEFAULT_IGNORED_DIRS = new Set<string>([
   "node_modules",
   ".git",
   "dist",
-  "build",
   "coverage",
   ".next",
   ".turbo",
