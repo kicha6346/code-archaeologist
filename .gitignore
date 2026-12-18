@@ -1,0 +1,16 @@
+# Demo target repositories (cloned locally via scripts/fetch-demo-targets.mjs)
+demo-targets/
+
+# Dependencies and build outputs
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs and local environment
+*.log
+.env
+.env.local
+.DS_Store
+Thumbs.db
