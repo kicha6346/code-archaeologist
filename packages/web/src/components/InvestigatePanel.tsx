@@ -132,16 +132,16 @@ export function InvestigatePanel({
 
   if (!selectedFile || !fileNode) {
     return (
-      <div className="flex h-full items-center justify-center rounded-lg border border-slate-800 bg-slate-900/40 p-6 text-center text-xs text-slate-400">
-        Select a file node in the graph or click any evidence citation to inspect source code, Git history, and change impact.
+      <div className="flex h-full min-h-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/40 p-4 text-center text-xs text-slate-400">
+        Click any finding, evidence citation, graph node, or Start here shortcut to inspect source code, Git history, and change impact.
       </div>
     );
   }
 
   return (
-    <div className="flex h-full flex-col gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-1.5">
       {/* Header */}
-      <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
+      <div className="shrink-0 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <code className="font-mono text-xs font-semibold text-sky-300">
@@ -157,12 +157,12 @@ export function InvestigatePanel({
             )}
           </div>
           <div className="text-[11px] text-slate-400">
-            Lines: {fileNode.lineCount} · Complexity: {fileNode.complexity} · Exports/Symbols:{" "}
+            Lines: {fileNode.lineCount} · Complexity: {fileNode.complexity} · Symbols:{" "}
             {fileSymbols.length}
           </div>
         </div>
 
-        <div className="mt-2 flex items-center gap-1.5 text-xs">
+        <div className="mt-1.5 flex items-center gap-1.5 text-xs">
           {(["code", "history", "impact"] as const).map((tab) => (
             <button
               key={tab}
@@ -185,11 +185,11 @@ export function InvestigatePanel({
       </div>
 
       {/* Body */}
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 overflow-hidden">
         {activeTab === "code" && (
-          <div className="flex h-full flex-col gap-1.5">
+          <div className="flex h-full min-h-0 flex-col gap-1">
             {highlightStart && (
-              <div className="rounded border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] text-sky-200">
+              <div className="shrink-0 rounded border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] text-sky-200">
                 Highlighting evidence lines {highlightStart}
                 {highlightEnd && highlightEnd !== highlightStart
                   ? `–${highlightEnd}`
@@ -205,7 +205,7 @@ export function InvestigatePanel({
                 {fileError}
               </div>
             ) : (
-              <div className="min-h-[300px] flex-1">
+              <div className="min-h-0 flex-1">
                 <MonacoCodeViewer
                   filePath={fileNode.path}
                   content={fileContent}

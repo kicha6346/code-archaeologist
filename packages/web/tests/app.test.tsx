@@ -5,7 +5,10 @@ import { analyzeRepositoryStatic } from "@code-archaeologist/engine";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.js";
-import { buildGraphElements } from "../src/components/DependencyGraphView.js";
+import {
+  buildGraphElements,
+  getFolderGroup
+} from "../src/components/DependencyGraphView.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 
@@ -80,7 +83,15 @@ describe("web UI smoke test (Phase E)", () => {
     await waitFor(() => {
       expect(screen.getByText(/Code Archaeologist/i)).toBeTruthy();
       expect(screen.getByText(/Runtime import cycle exists/i)).toBeTruthy();
+      expect(screen.getByText(/Start here:/i)).toBeTruthy();
+      expect(screen.getByTestId("findings-scroll-list")).toBeTruthy();
     });
+
+    // Folders dropdown opens cleanly
+    const foldersBtn = screen.getByRole("button", { name: /Folders \(/i });
+    fireEvent.click(foldersBtn);
+    expect(screen.getByRole("menu", { name: /Folder groups/i })).toBeTruthy();
+    fireEvent.click(foldersBtn);
 
     // Switch left pane to Overview
     fireEvent.click(screen.getByRole("button", { name: /Overview & Warnings/i }));
@@ -90,21 +101,36 @@ describe("web UI smoke test (Phase E)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Dependency Graph/i }));
     expect(screen.getByTestId("cytoscape-canvas")).toBeTruthy();
 
-    // Click code evidence citation to jump into Investigate & Code viewer
+    // Click code evidence citation to highlight code in the split view without hiding findings
     const codeBtn = screen.getAllByRole("button", { name: /CODE src\/rt-a\.ts:1/i })[0]!;
     fireEvent.click(codeBtn);
 
     await waitFor(() => {
       expect(screen.getByTestId("code-viewer-fallback")).toBeTruthy();
       expect(screen.getByText(/Highlighting evidence lines 1/i)).toBeTruthy();
+      expect(screen.getByTestId("findings-scroll-list")).toBeTruthy();
     });
   });
 
-  it("builds non-empty Cytoscape folder elements and edges for a non-empty analysis", () => {
+  it("renames root folder '.' to '(root)' and builds proportional edge weights", () => {
     const fixturePath = resolve(REPO_ROOT, "fixtures/ts-paths-and-barrels");
     const analysis = analyzeRepositoryStatic(fixturePath, {
       analyzedAt: "2026-01-01T00:00:00.000Z"
     });
+    expect(
+      getFolderGroup({
+        id: "index.ts",
+        path: "index.ts",
+        folder: ".",
+        role: "source",
+        language: "ts",
+        lineCount: 1,
+        complexity: 1,
+        isEntryPoint: true,
+        reachableFromPackageEntry: true
+      })
+    ).toBe("(root)");
+
     const built = buildGraphElements(analysis, {
       visibleRoles: { source: true, test: false, example: false, config: false },
       expandedFolders: new Set<string>(),
@@ -117,5 +143,9 @@ describe("web UI smoke test (Phase E)", () => {
     expect(analysis.files.length).toBeGreaterThan(0);
     expect(nodeEls.length).toBeGreaterThan(0);
     expect(edgeEls.length).toBeGreaterThan(0);
+    for (const edge of edgeEls) {
+      expect(typeof edge.data.edgeWidth).toBe("number");
+      expect(typeof edge.data.hoverLabel).toBe("string");
+    }
   });
 });
