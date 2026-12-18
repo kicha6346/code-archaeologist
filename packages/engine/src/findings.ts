@@ -510,11 +510,15 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
     const isTestOnly = scope === "test-example-only";
     const claim = isTestOnly
       ? `Export '${exp.name}' in ${exp.file} is referenced only by test/example files (no production source references)`
-      : `Export '${exp.name}' in ${exp.file} has no detected internal references`;
+      : exp.usedInDefiningFile
+        ? `Export '${exp.name}' in ${exp.file} is exported but only used inside its own file (over-exported)`
+        : `Export '${exp.name}' in ${exp.file} is not referenced anywhere in the repo`;
 
     const confidenceReason = isTestOnly
       ? "Static analysis found imports only from test or example files and no references from source files or package.json entry points; external callers or dynamic consumers cannot be ruled out."
-      : "Static analysis found no internal imports referencing this export (including tests and examples), and it is not reachable from package.json main/module/exports; external callers, reflection, or dynamic property access cannot be ruled out.";
+      : exp.usedInDefiningFile
+        ? "Static analysis found internal references within the defining file only and no imports from other modules or package.json entry points; external callers or dynamic consumers cannot be ruled out."
+        : "Static analysis found no references in its defining file or any other repo file, and it is not reachable from package.json main/module/exports; external callers, reflection, or dynamic property access cannot be ruled out.";
 
     findings.push(
       createFinding({
@@ -658,6 +662,14 @@ function buildHiddenCouplingFindings(
         pair.sharedCommitHashes.length > 0 &&
         !importPairs.has(`${pair.fileA}|${pair.fileB}`)
     )
+    .sort(
+      (a, b) =>
+        Number(a.siblingPattern) - Number(b.siblingPattern) ||
+        b.sharedCommits - a.sharedCommits ||
+        b.jaccard - a.jaccard ||
+        compareStringsDeterministic(a.fileA, b.fileA) ||
+        compareStringsDeterministic(a.fileB, b.fileB)
+    )
     .slice(0, MAX_HIDDEN_COUPLING_FINDINGS);
 
   return qualifying.map((pair) => {
@@ -673,13 +685,17 @@ function buildHiddenCouplingFindings(
       threshold: MIN_HIDDEN_COUPLING_JACCARD
     };
 
+    const siblingTag = pair.siblingPattern ? " [sibling-pattern]" : "";
+    const siblingNote = pair.siblingPattern
+      ? " Tagged sibling-pattern because both files share the same filename in parallel sibling folders."
+      : "";
+
     return createFinding({
       id: `hidden-coupling:${pair.fileA}|${pair.fileB}`,
       kind: "hidden-coupling",
-      claim: `Co-change pair without import edge: ${pair.fileA} and ${pair.fileB} changed together in ${pair.sharedCommits} commits (Jaccard=${pair.jaccard}, folderDistance=${pair.folderDistance})`,
+      claim: `Co-change pair without import edge${siblingTag}: ${pair.fileA} and ${pair.fileB} changed together in ${pair.sharedCommits} commits (Jaccard=${pair.jaccard}, folderDistance=${pair.folderDistance})`,
       confidence: "confirmed",
-      confidenceReason:
-        "Confirmed from Git commit history and verified absence of a static import edge in either direction; whether this reflects hidden architectural coupling or coincidental feature edits is a possible interpretation.",
+      confidenceReason: `Confirmed from Git commit history and verified absence of a static import edge in either direction; whether this reflects hidden architectural coupling or coincidental feature edits is a possible interpretation.${siblingNote}`,
       evidence: [gitEv, metricEv],
       relations: [
         {
@@ -788,15 +804,12 @@ export function buildAllFindings(
   const hotspotFindings = buildHotspotFindings(graph, gitStats);
   const couplingFindings = buildHiddenCouplingFindings(graph, coChanges);
 
+  // Preserve score-desc order for hotspots and non-sibling-first rank for hidden-coupling.
   const combined = [
     ...staticRes.findings,
     ...hotspotFindings,
     ...couplingFindings
-  ].sort(
-    (a, b) =>
-      compareStringsDeterministic(a.kind, b.kind) ||
-      compareStringsDeterministic(a.id, b.id)
-  );
+  ];
 
   return {
     findings: attachImpactAndHistoryToFindings(combined, graph, gitStats),

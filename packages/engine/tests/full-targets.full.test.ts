@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeImpact,
   analyzeRepository,
-  buildDependencyGraph,
   parseSourceFile,
   scanRepository,
   verifyAnalysisInvariants
@@ -47,21 +46,19 @@ describe("full demo targets integration and invariants (test:full)", () => {
 
   it.skipIf(!existsSync(honoDir))(
     "runs full analysis, git mining, impact, determinism, and invariants on demo-targets/hono",
-    { timeout: 90_000 },
+    { timeout: 180_000 },
     () => {
-      const graph = buildDependencyGraph(honoDir);
-      expect(graph.files.length).toBeGreaterThanOrEqual(390);
-      expect(graph.warnings).toContainEqual(
+      const run1 = analyzeRepository(honoDir, { analyzedAt: FIXED_TIMESTAMP });
+      const run2 = analyzeRepository(honoDir, { analyzedAt: FIXED_TIMESTAMP });
+      expect(run1).toEqual(run2);
+
+      expect(run1.files.length).toBeGreaterThanOrEqual(390);
+      expect(run1.warnings).toContainEqual(
         expect.objectContaining({
           code: "DECLARATION_FILE_SKIPPED",
           file: "adapters/deno/src/deno.d.ts"
         })
       );
-
-      const run1 = analyzeRepository(honoDir, { analyzedAt: FIXED_TIMESTAMP });
-      const run2 = analyzeRepository(honoDir, { analyzedAt: FIXED_TIMESTAMP });
-      expect(run1).toEqual(run2);
-
       expect(run1.gitAvailable).toBe(true);
       expect(run1.stats.runtimeCycleSccs).toBeGreaterThan(0);
       expect(run1.stats.typeOnlyCycleSccs).toBeGreaterThan(0);

@@ -1041,15 +1041,61 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
     symbols.push(...fileSyms);
   }
 
-  // Resolve exports (attaching resolved target files for re-exports)
+  // Resolve exports (attaching resolved target files for re-exports and self-usage)
   const fileExports: FileExportRecord[] = [];
-  for (const pf of parsedFiles) {
+  for (let i = 0; i < parsedFiles.length; i += 1) {
+    const pf = parsedFiles[i]!;
+    const scanned = scan.files[i]!;
+    const sf = ts.createSourceFile(
+      pf.path,
+      scanned.content,
+      ts.ScriptTarget.Latest,
+      true,
+      toScriptKind(pf.language)
+    );
+    const identifierUseCounts = new Map<string, number>();
+    const countUses = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) {
+        const parent = node.parent;
+        const isMemberName =
+          parent && ts.isPropertyAccessExpression(parent) && parent.name === node;
+        const isImportDeclPart =
+          parent &&
+          (ts.isImportSpecifier(parent) ||
+            ts.isImportClause(parent) ||
+            ts.isNamespaceImport(parent));
+        const isPropAssignKey =
+          parent && ts.isPropertyAssignment(parent) && parent.name === node;
+        if (!isMemberName && !isImportDeclPart && !isPropAssignKey) {
+          identifierUseCounts.set(
+            node.text,
+            (identifierUseCounts.get(node.text) ?? 0) + 1
+          );
+        }
+      }
+      ts.forEachChild(node, countUses);
+    };
+    ts.forEachChild(sf, countUses);
+
+    const exportDeclCounts = new Map<string, number>();
     for (const exp of pf.exports) {
+      if (exp.name !== "*" && exp.name !== "default") {
+        exportDeclCounts.set(exp.name, (exportDeclCounts.get(exp.name) ?? 0) + 1);
+      }
+    }
+
+    for (const exp of pf.exports) {
+      const totalUses = identifierUseCounts.get(exp.name) ?? 0;
+      const declCount = exportDeclCounts.get(exp.name) ?? 1;
+      const usedInDefiningFile =
+        exp.name !== "*" && exp.name !== "default" && totalUses > declCount;
+
       const rec: FileExportRecord = {
         file: pf.path,
         name: exp.name,
         style: exp.style,
         isTypeOnly: exp.isTypeOnly,
+        usedInDefiningFile,
         line: exp.line,
         snippet: exp.snippet
       };

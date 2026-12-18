@@ -92,6 +92,7 @@ describe("evidence model and static findings (Phase C)", () => {
     ]);
     for (const f of unusedFindings) {
       expect(f.confidence).toBe("possible");
+      expect(f.claim).toContain("is not referenced anywhere in the repo");
     }
 
     // Top 10% of 8 source files = ceil(0.8) = 1 -> src/complex.ts

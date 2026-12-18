@@ -67,7 +67,10 @@ describe("git miner, hotspots, hidden coupling, and change impact (Phase D)", ()
     );
     writeFileSync(
       join(repo, "src/billing/invoice.ts"),
-      "export function bill() { return 1; }\n",
+      [
+        "export function overExportedHelper(): number { return 7; }",
+        "export function bill() { return overExportedHelper(); }"
+      ].join("\n"),
       "utf8"
     );
     writeFileSync(
@@ -107,8 +110,9 @@ describe("git miner, hotspots, hidden coupling, and change impact (Phase D)", ()
       writeFileSync(
         join(repo, "src/billing/invoice.ts"),
         [
+          "export function overExportedHelper(): number { return 7; }",
           "export function bill(n: number): number {",
-          `  return n + ${i};`,
+          `  return n + ${i} + overExportedHelper();`,
           "}",
           "export function testOnlyHelper(): number {",
           "  return 42;",
@@ -126,8 +130,9 @@ describe("git miner, hotspots, hidden coupling, and change impact (Phase D)", ()
     writeFileSync(
       join(repo, "src/billing/invoice.ts"),
       [
+        "export function overExportedHelper(): number { return 7; }",
         "export function bill(n: number): number {",
-        "  return n + 99;",
+        "  return n + 99 + overExportedHelper();",
         "}",
         "export function testOnlyHelper(): number {",
         "  return 42;",
@@ -163,13 +168,20 @@ describe("git miner, hotspots, hidden coupling, and change impact (Phase D)", ()
     expect(hotspots[0]!.id).toBe("hotspot:src/auth/session.ts");
     expect(hotspots[0]!.confidence).toBe("confirmed");
 
-    // Test-only referenced export explicit sub-case
+    // Test-only referenced export explicit sub-case + over-exported sub-case
     const testOnlyUnused = analysis.findings.find(
       (f) => f.id.includes("testOnlyHelper")
     );
     expect(testOnlyUnused).toBeDefined();
     expect(testOnlyUnused!.confidence).toBe("possible");
     expect(testOnlyUnused!.claim).toContain("referenced only by test/example files");
+
+    const overExportedUnused = analysis.findings.find(
+      (f) => f.id.includes("overExportedHelper")
+    );
+    expect(overExportedUnused).toBeDefined();
+    expect(overExportedUnused!.confidence).toBe("possible");
+    expect(overExportedUnused!.claim).toContain("only used inside its own file (over-exported)");
 
     // Full invariants including git commit hash verification
     const inv = verifyAnalysisInvariants(analysis, repo);

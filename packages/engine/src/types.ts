@@ -214,6 +214,7 @@ export interface FileExportRecord {
   name: string;
   style: ExportStyle;
   isTypeOnly: boolean;
+  usedInDefiningFile: boolean;
   sourceSpecifier?: string;
   resolvedTargetFile?: string;
   line: number;
@@ -282,6 +283,7 @@ export interface CoChangePair {
   totalCommitsB: number;
   jaccard: number;
   folderDistance: number;
+  siblingPattern: boolean;
   sharedCommitHashes: string[];
 }
 

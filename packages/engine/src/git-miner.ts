@@ -85,6 +85,31 @@ export function computeFolderDistance(fileA: string, fileB: string): number {
   return dirA.length - common + (dirB.length - common);
 }
 
+/**
+ * Returns true when two files are parallel implementations with the same
+ * basename in sibling subdirectories (e.g., `router/linear/router.ts` and
+ * `router/pattern/router.ts`, or `middleware/a/index.ts` and `middleware/b/index.ts`).
+ */
+export function isSiblingParallelPair(fileA: string, fileB: string): boolean {
+  if (posix.basename(fileA) !== posix.basename(fileB)) {
+    return false;
+  }
+  const dirAStr = posix.dirname(fileA);
+  const dirBStr = posix.dirname(fileB);
+  const dirA = dirAStr === "." ? [] : dirAStr.split("/");
+  const dirB = dirBStr === "." ? [] : dirBStr.split("/");
+  if (dirA.length !== dirB.length || dirA.length < 2) {
+    return false;
+  }
+  let diffs = 0;
+  for (let i = 0; i < dirA.length; i += 1) {
+    if (dirA[i] !== dirB[i]) {
+      diffs += 1;
+    }
+  }
+  return diffs === 1;
+}
+
 interface MutableFileStats {
   commitCount: number;
   authors: Set<string>;
@@ -372,6 +397,7 @@ export function mineGitHistory(
       totalCommitsB,
       jaccard,
       folderDistance: computeFolderDistance(pair.fileA, pair.fileB),
+      siblingPattern: isSiblingParallelPair(pair.fileA, pair.fileB),
       sharedCommitHashes: pair.hashes
     });
   }

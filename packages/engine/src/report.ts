@@ -106,16 +106,25 @@ export function renderMarkdownReport(analysis: AnalysisResult): string {
     })
     .filter((pair): pair is NonNullable<typeof pair> => Boolean(pair))
     .sort(
-      (a, b) => b.sharedCommits - a.sharedCommits || b.jaccard - a.jaccard
+      (a, b) =>
+        Number(a.siblingPattern) - Number(b.siblingPattern) ||
+        b.sharedCommits - a.sharedCommits ||
+        b.jaccard - a.jaccard
     );
   if (couplings.length > 0) {
     lines.push("## Top Hidden Co-Change Coupling Pairs");
     lines.push("");
-    lines.push("| File A | File B | Shared Commits | Jaccard | Folder Distance |");
-    lines.push("| :--- | :--- | ---: | ---: | ---: |");
+    lines.push(
+      "_Non-sibling cross-module pairs are ranked ahead of `sibling-pattern` parallel implementations (same filename in sibling folders)._"
+    );
+    lines.push("");
+    lines.push("| File A | File B | Pattern | Shared Commits | Jaccard | Folder Distance |");
+    lines.push("| :--- | :--- | :--- | ---: | ---: | ---: |");
     for (const pair of couplings.slice(0, 10)) {
       lines.push(
-        `| \`${pair.fileA}\` | \`${pair.fileB}\` | ${pair.sharedCommits} | ${pair.jaccard.toFixed(3)} | ${pair.folderDistance} |`
+        `| \`${pair.fileA}\` | \`${pair.fileB}\` | ${
+          pair.siblingPattern ? "sibling-pattern" : "cross-module"
+        } | ${pair.sharedCommits} | ${pair.jaccard.toFixed(3)} | ${pair.folderDistance} |`
       );
     }
     lines.push("");
