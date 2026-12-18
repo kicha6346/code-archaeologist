@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import {
   analyzeImpact,
   analyzeRepository,
+  renderHtmlReport,
   renderMarkdownReport,
   type AnalysisResult
 } from "@code-archaeologist/engine";
@@ -20,9 +21,9 @@ function printUsage(): void {
       "Code Archaeologist CLI",
       "",
       "Usage:",
-      "  code-archaeologist analyze <repoPath> [--out <analysis.json>] [--markdown <report.md>] [--fixed-timestamp <iso>]",
+      "  code-archaeologist analyze <repoPath> [--out <analysis.json>] [--markdown <report.md>] [--html <report.html>] [--fixed-timestamp <iso>]",
       "  code-archaeologist impact <repoOrAnalysisJson> --target <fileOrSymbol> [--mode auto|file|symbol] [--json]",
-      "  code-archaeologist report <analysisJsonPath> [--format markdown|json] [--out <file>]"
+      "  code-archaeologist report <analysisJsonPath> [--format markdown|html|json] [--out <file>]"
     ].join("\n")
   );
 }
@@ -64,6 +65,7 @@ export function runCli(argv: readonly string[]): number {
       }
       const outJson = getFlagValue(rest, "--out");
       const outMd = getFlagValue(rest, "--markdown");
+      const outHtml = getFlagValue(rest, "--html");
       const fixedTs = getFlagValue(rest, "--fixed-timestamp");
 
       const analysis = analyzeRepository(
@@ -79,7 +81,11 @@ export function runCli(argv: readonly string[]): number {
         writeTextFileEnsuringDir(outMd, renderMarkdownReport(analysis));
         console.log(`Wrote Markdown report to ${resolve(outMd)}`);
       }
-      if (!outJson && !outMd) {
+      if (outHtml) {
+        writeTextFileEnsuringDir(outHtml, renderHtmlReport(analysis));
+        console.log(`Wrote HTML report to ${resolve(outHtml)}`);
+      }
+      if (!outJson && !outMd && !outHtml) {
         process.stdout.write(JSON.stringify(analysis, null, 2) + "\n");
       } else {
         console.log(
@@ -141,8 +147,8 @@ export function runCli(argv: readonly string[]): number {
         console.error("Error: 'report' requires <analysisJsonPath>.");
         return 1;
       }
-      if (format !== "markdown" && format !== "json") {
-        console.error(`Error: unsupported --format '${format}'. Expected markdown|json.`);
+      if (format !== "markdown" && format !== "html" && format !== "json") {
+        console.error(`Error: unsupported --format '${format}'. Expected markdown|html|json.`);
         return 1;
       }
 
@@ -150,7 +156,9 @@ export function runCli(argv: readonly string[]): number {
       const rendered =
         format === "markdown"
           ? renderMarkdownReport(analysis)
-          : JSON.stringify(analysis, null, 2) + "\n";
+          : format === "html"
+            ? renderHtmlReport(analysis)
+            : JSON.stringify(analysis, null, 2) + "\n";
 
       if (outFile) {
         writeTextFileEnsuringDir(outFile, rendered);

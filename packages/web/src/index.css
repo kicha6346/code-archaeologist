@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+.ca-evidence-highlight {
+  background-color: rgba(56, 189, 248, 0.22);
+  border-left: 3px solid #38bdf8;
+}
+
+.ca-evidence-glyph {
+  background-color: #38bdf8;
+  width: 4px !important;
+  margin-left: 3px;
+}
