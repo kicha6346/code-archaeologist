@@ -246,20 +246,26 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
       let isTypeOnly = false;
 
       if (node.importClause) {
-        isTypeOnly = node.importClause.isTypeOnly;
         if (node.importClause.name) {
           importedNames.push("default");
         }
         const bindings = node.importClause.namedBindings;
+        let allNamedTypeOnly = false;
         if (bindings) {
           if (ts.isNamespaceImport(bindings)) {
             importedNames.push("*");
           } else if (ts.isNamedImports(bindings)) {
+            allNamedTypeOnly =
+              bindings.elements.length > 0 &&
+              bindings.elements.every((el) => el.isTypeOnly);
             for (const element of bindings.elements) {
               importedNames.push(element.propertyName?.text ?? element.name.text);
             }
           }
         }
+        isTypeOnly =
+          node.importClause.isTypeOnly ||
+          (!node.importClause.name && allNamedTypeOnly);
       }
 
       imports.push({
@@ -283,6 +289,14 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
           : null;
 
       const exportedNames: string[] = [];
+      const allReexportsTypeOnly = Boolean(
+        node.exportClause &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.length > 0 &&
+          node.exportClause.elements.every((el) => el.isTypeOnly)
+      );
+      const declTypeOnly = node.isTypeOnly || allReexportsTypeOnly;
+
       if (node.exportClause && ts.isNamedExports(node.exportClause)) {
         for (const el of node.exportClause.elements) {
           const exportedName = el.name.text;
@@ -318,7 +332,7 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
           specifier,
           style: "esm-reexport",
           importedNames: exportedNames.length > 0 ? exportedNames : ["*"],
-          isTypeOnly: node.isTypeOnly,
+          isTypeOnly: declTypeOnly,
           isDynamicExpression: false,
           line,
           snippet

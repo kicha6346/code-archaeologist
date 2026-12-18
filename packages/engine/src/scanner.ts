@@ -150,8 +150,14 @@ export function scanRepository(
         continue;
       }
 
-      // Declaration files do not contain runtime implementation or call bodies.
+      // Declaration files do not contain runtime implementation or call bodies,
+      // but every skipped source-extension file is recorded as a warning.
       if (entry.name.endsWith(".d.ts") || entry.name.endsWith(".d.tsx")) {
+        warnings.push({
+          code: "DECLARATION_FILE_SKIPPED",
+          file: relPath,
+          message: `Skipped TypeScript declaration file ${relPath}`
+        });
         continue;
       }
 

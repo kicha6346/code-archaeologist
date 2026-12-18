@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import ts from "typescript";
 import { parseSourceFile } from "./parser.js";
 import {
@@ -12,11 +12,14 @@ import { compareStringsDeterministic, scanRepository, toPosixPath } from "./scan
 import type {
   AnalysisWarning,
   CodeEvidence,
+  CycleKind,
   CycleRecord,
   DependencyEdge,
   DependencyGraph,
+  FileExportRecord,
   FileNode,
   FileRole,
+  ImportReferenceRecord,
   ParsedFile,
   ScannedFile,
   SymbolNode,
@@ -24,7 +27,65 @@ import type {
 } from "./types.js";
 
 const DEFAULT_CALL_RESOLUTION_NOTE =
-  "Call edges are created only when a callee resolves via the TypeScript TypeChecker or an explicit local/imported symbol binding. Dynamic dispatch (e.g., Express app[method], prototype mixins, middleware callbacks, and untyped instance methods) is excluded; prefer file-level impact for dynamic CommonJS repositories.";
+  "Call edges are created only when a callee resolves via the TypeScript TypeChecker or an explicit local/imported symbol binding. Unresolved calls are split into external/built-in calls (stdlib globals, Node built-ins, or external packages) and dynamic/unresolved calls (e.g., Express app[method], prototype mixins, middleware callbacks, or untyped parameter methods); prefer file-level impact for dynamic CommonJS repositories.";
+
+const JS_AND_NODE_GLOBALS = new Set<string>([
+  "Array",
+  "Boolean",
+  "Buffer",
+  "Date",
+  "Error",
+  "EvalError",
+  "Function",
+  "Headers",
+  "JSON",
+  "Map",
+  "Math",
+  "Number",
+  "Object",
+  "Promise",
+  "Proxy",
+  "RangeError",
+  "ReferenceError",
+  "Reflect",
+  "RegExp",
+  "Request",
+  "Response",
+  "Set",
+  "String",
+  "Symbol",
+  "SyntaxError",
+  "TextDecoder",
+  "TextEncoder",
+  "TypeError",
+  "URL",
+  "URLSearchParams",
+  "WeakMap",
+  "WeakSet",
+  "clearImmediate",
+  "clearInterval",
+  "clearTimeout",
+  "console",
+  "decodeURI",
+  "decodeURIComponent",
+  "encodeURI",
+  "encodeURIComponent",
+  "eval",
+  "fetch",
+  "global",
+  "globalThis",
+  "isFinite",
+  "isNaN",
+  "parseFloat",
+  "parseInt",
+  "process",
+  "queueMicrotask",
+  "require",
+  "setImmediate",
+  "setInterval",
+  "setTimeout",
+  "structuredClone"
+]);
 
 // Module-level cache for TypeScript's built-in lib.*.d.ts SourceFiles so repeated
 // buildDependencyGraph calls (e.g. test suites) do not re-parse lib files every time.
@@ -33,6 +94,7 @@ const LIB_SOURCE_FILE_CACHE = new Map<string, ts.SourceFile>();
 interface StaticBindingMap {
   directBindings: Map<string, { targetFile: string; targetSymbol: string }>;
   namespaceBindings: Map<string, string>; // local alias -> targetFile
+  externalBindings: Set<string>; // local identifiers imported from external/builtin modules
 }
 
 function toScriptKind(language: ScannedFile["language"]): ts.ScriptKind {
@@ -141,14 +203,21 @@ function createInMemoryProgram(
   };
 }
 
-function collectStaticBindings(
+function collectBindingsAndImportRefs(
   sourceFile: ts.SourceFile,
   fromFile: string,
   resolveImport: (fromFile: string, specifier: string | null) => ResolveImportOutcome,
   symbolsByFile: ReadonlyMap<string, readonly SymbolNode[]>
-): StaticBindingMap {
+): { bindings: StaticBindingMap; importRefs: ImportReferenceRecord[] } {
   const directBindings = new Map<string, { targetFile: string; targetSymbol: string }>();
   const namespaceBindings = new Map<string, string>();
+  const externalBindings = new Set<string>();
+  const importRefs: ImportReferenceRecord[] = [];
+
+  // Track namespace/default variable aliases per imported file so property reads (`utils.etag`)
+  // count as referencing `etag` in the target module.
+  const localAliasToTargetRef = new Map<string, ImportReferenceRecord>();
+  const accessedPropsByAlias = new Map<string, Set<string>>();
 
   const localSymbols = symbolsByFile.get(fromFile) ?? [];
   for (const sym of localSymbols) {
@@ -170,45 +239,157 @@ function collectStaticBindings(
     return null;
   }
 
+  function addAliasTracking(localIdent: string, ref: ImportReferenceRecord): void {
+    localAliasToTargetRef.set(localIdent, ref);
+    if (!accessedPropsByAlias.has(localIdent)) {
+      accessedPropsByAlias.set(localIdent, new Set());
+    }
+  }
+
   ts.forEachChild(sourceFile, (node) => {
-    // ESM imports
+    // ESM static imports
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const outcome = resolveImport(fromFile, node.moduleSpecifier.text);
-      if (!outcome.resolved) {
-        return;
-      }
-      const targetFile = outcome.targetFile;
       const clause = node.importClause;
-      if (!clause) {
+      const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+
+      if (!outcome.resolved) {
+        if (clause) {
+          if (clause.name) {
+            externalBindings.add(clause.name.text);
+          }
+          if (clause.namedBindings) {
+            if (ts.isNamespaceImport(clause.namedBindings)) {
+              externalBindings.add(clause.namedBindings.name.text);
+            } else if (ts.isNamedImports(clause.namedBindings)) {
+              for (const el of clause.namedBindings.elements) {
+                externalBindings.add(el.name.text);
+              }
+            }
+          }
+        }
         return;
       }
+
+      const targetFile = outcome.targetFile;
+      if (!clause) {
+        importRefs.push({
+          fromFile,
+          toFile: targetFile,
+          importedNames: [],
+          isTypeOnly: false,
+          isNamespaceLike: false,
+          accessedProperties: [],
+          line
+        });
+        return;
+      }
+
+      const importedNames: string[] = [];
+      let isNamespaceLike = false;
+      const bindings = clause.namedBindings;
+      const allNamedTypeOnly = Boolean(
+        bindings &&
+          ts.isNamedImports(bindings) &&
+          bindings.elements.length > 0 &&
+          bindings.elements.every((el) => el.isTypeOnly)
+      );
+      const isTypeOnly = clause.isTypeOnly || (!clause.name && allNamedTypeOnly);
+
+      const ref: ImportReferenceRecord = {
+        fromFile,
+        toFile: targetFile,
+        importedNames,
+        isTypeOnly,
+        isNamespaceLike: false,
+        accessedProperties: [],
+        line
+      };
+
       if (clause.name) {
+        importedNames.push("default");
         namespaceBindings.set(clause.name.text, targetFile);
+        addAliasTracking(clause.name.text, ref);
         const defaultSym = findDefaultTargetSymbol(targetFile);
         if (defaultSym) {
           directBindings.set(clause.name.text, { targetFile, targetSymbol: defaultSym });
         }
       }
-      if (clause.namedBindings) {
-        if (ts.isNamespaceImport(clause.namedBindings)) {
-          namespaceBindings.set(clause.namedBindings.name.text, targetFile);
-        } else if (ts.isNamedImports(clause.namedBindings)) {
-          for (const el of clause.namedBindings.elements) {
+      if (bindings) {
+        if (ts.isNamespaceImport(bindings)) {
+          importedNames.push("*");
+          isNamespaceLike = true;
+          namespaceBindings.set(bindings.name.text, targetFile);
+          addAliasTracking(bindings.name.text, ref);
+        } else if (ts.isNamedImports(bindings)) {
+          for (const el of bindings.elements) {
             const imported = el.propertyName?.text ?? el.name.text;
+            importedNames.push(imported);
             directBindings.set(el.name.text, { targetFile, targetSymbol: imported });
           }
         }
       }
+
+      ref.isNamespaceLike = isNamespaceLike;
+      importRefs.push(ref);
     }
 
-    // Top-level CommonJS require bindings: const x = require('./y') | const { a, b } = require('./y')
+    // ESM re-exports (`export { a } from './b'` / `export * from './b'`)
+    if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const outcome = resolveImport(fromFile, node.moduleSpecifier.text);
+      if (!outcome.resolved) {
+        return;
+      }
+      const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+      const importedNames: string[] = [];
+      let isNamespaceLike = false;
+      if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+        for (const el of node.exportClause.elements) {
+          importedNames.push(el.propertyName?.text ?? el.name.text);
+        }
+      } else {
+        importedNames.push("*");
+        isNamespaceLike = true;
+      }
+      importRefs.push({
+        fromFile,
+        toFile: outcome.targetFile,
+        importedNames,
+        isTypeOnly: node.isTypeOnly,
+        isNamespaceLike,
+        accessedProperties: [],
+        line
+      });
+    }
+
+    // Top-level CommonJS require bindings:
+    //   const x = require('./y')
+    //   const prop = require('./y').prop
+    //   const { a, b } = require('./y')
     if (ts.isVariableStatement(node)) {
       for (const decl of node.declarationList.declarations) {
-        if (!decl.initializer || !ts.isCallExpression(decl.initializer)) {
+        if (!decl.initializer) {
           continue;
         }
-        const call = decl.initializer;
+        let call: ts.CallExpression | null = null;
+        let accessedMember: string | null = null;
+
+        if (ts.isCallExpression(decl.initializer)) {
+          call = decl.initializer;
+        } else if (
+          ts.isPropertyAccessExpression(decl.initializer) &&
+          ts.isCallExpression(decl.initializer.expression)
+        ) {
+          call = decl.initializer.expression;
+          accessedMember = decl.initializer.name.text;
+        }
+
         if (
+          !call ||
           !ts.isIdentifier(call.expression) ||
           call.expression.text !== "require" ||
           !call.arguments[0] ||
@@ -216,14 +397,44 @@ function collectStaticBindings(
         ) {
           continue;
         }
+
         const outcome = resolveImport(fromFile, call.arguments[0].text);
+        const line = sourceFile.getLineAndCharacterOfPosition(call.getStart(sourceFile)).line + 1;
         if (!outcome.resolved) {
+          if (ts.isIdentifier(decl.name)) {
+            externalBindings.add(decl.name.text);
+          } else if (ts.isObjectBindingPattern(decl.name)) {
+            for (const el of decl.name.elements) {
+              if (ts.isIdentifier(el.name)) {
+                externalBindings.add(el.name.text);
+              }
+            }
+          }
           continue;
         }
-        const targetFile = outcome.targetFile;
 
-        if (ts.isIdentifier(decl.name)) {
+        const targetFile = outcome.targetFile;
+        const importedNames: string[] = [];
+        const ref: ImportReferenceRecord = {
+          fromFile,
+          toFile: targetFile,
+          importedNames,
+          isTypeOnly: false,
+          isNamespaceLike: false,
+          accessedProperties: [],
+          line
+        };
+
+        if (accessedMember !== null) {
+          importedNames.push(accessedMember);
+          if (ts.isIdentifier(decl.name)) {
+            directBindings.set(decl.name.text, { targetFile, targetSymbol: accessedMember });
+          }
+        } else if (ts.isIdentifier(decl.name)) {
+          importedNames.push("default");
+          ref.isNamespaceLike = true;
           namespaceBindings.set(decl.name.text, targetFile);
+          addAliasTracking(decl.name.text, ref);
           const defaultSym = findDefaultTargetSymbol(targetFile);
           if (defaultSym) {
             directBindings.set(decl.name.text, { targetFile, targetSymbol: defaultSym });
@@ -235,15 +446,75 @@ function collectStaticBindings(
                 el.propertyName && ts.isIdentifier(el.propertyName)
                   ? el.propertyName.text
                   : el.name.text;
+              importedNames.push(imported);
               directBindings.set(el.name.text, { targetFile, targetSymbol: imported });
             }
           }
         }
+
+        importRefs.push(ref);
       }
     }
   });
 
-  return { directBindings, namespaceBindings };
+  // Walk AST to collect property reads on imported namespace/CJS aliases (e.g. `utils.etag`, `mod.foo`)
+  // and bare `require('./x').foo` / `module.exports = require('./x')`.
+  function scanPropertyReads(node: ts.Node): void {
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+      const alias = node.expression.text;
+      const propSet = accessedPropsByAlias.get(alias);
+      if (propSet) {
+        propSet.add(node.name.text);
+      }
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(node.left) &&
+      ts.isIdentifier(node.left.expression) &&
+      node.left.expression.text === "module" &&
+      node.left.name.text === "exports"
+    ) {
+      if (
+        ts.isCallExpression(node.right) &&
+        ts.isIdentifier(node.right.expression) &&
+        node.right.expression.text === "require" &&
+        node.right.arguments[0] &&
+        ts.isStringLiteralLike(node.right.arguments[0])
+      ) {
+        const outcome = resolveImport(fromFile, node.right.arguments[0].text);
+        if (outcome.resolved) {
+          importRefs.push({
+            fromFile,
+            toFile: outcome.targetFile,
+            importedNames: ["*"],
+            isTypeOnly: false,
+            isNamespaceLike: true,
+            accessedProperties: [],
+            line: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, scanPropertyReads);
+  }
+  ts.forEachChild(sourceFile, scanPropertyReads);
+
+  for (const [alias, propSet] of accessedPropsByAlias.entries()) {
+    const ref = localAliasToTargetRef.get(alias);
+    if (ref && propSet.size > 0) {
+      for (const p of [...propSet].sort(compareStringsDeterministic)) {
+        if (!ref.accessedProperties.includes(p)) {
+          ref.accessedProperties.push(p);
+        }
+      }
+    }
+  }
+
+  return {
+    bindings: { directBindings, namespaceBindings, externalBindings },
+    importRefs
+  };
 }
 
 function matchSymbolInFile(
@@ -273,13 +544,18 @@ function findEnclosingSymbol(
   return best;
 }
 
-function resolveCallEdges(
+function resolveCallsAndImportRefs(
   repoPath: string,
   scannedFiles: readonly ScannedFile[],
   compilerOptions: ts.CompilerOptions,
   resolveImport: (fromFile: string, specifier: string | null) => ResolveImportOutcome,
   symbolsByFile: ReadonlyMap<string, readonly SymbolNode[]>
-): { callEdges: DependencyEdge[]; unresolvedCallsCount: number } {
+): {
+  callEdges: DependencyEdge[];
+  externalOrBuiltinCallsCount: number;
+  dynamicOrUnresolvedCallsCount: number;
+  importReferences: ImportReferenceRecord[];
+} {
   const { checker, absToRel, sourceFiles } = createInMemoryProgram(
     repoPath,
     scannedFiles,
@@ -288,7 +564,9 @@ function resolveCallEdges(
 
   const callEdges: DependencyEdge[] = [];
   const seenEdgeKeys = new Set<string>();
-  let unresolvedCallsCount = 0;
+  const importReferences: ImportReferenceRecord[] = [];
+  let externalOrBuiltinCallsCount = 0;
+  let dynamicOrUnresolvedCallsCount = 0;
 
   for (const file of scannedFiles) {
     const absPosix = toPosixPath(resolve(repoPath, file.path));
@@ -299,11 +577,20 @@ function resolveCallEdges(
 
     const fileLines = file.content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
     const fileSymbols = symbolsByFile.get(file.path) ?? [];
-    const bindings = collectStaticBindings(sf, file.path, resolveImport, symbolsByFile);
+    const { bindings, importRefs } = collectBindingsAndImportRefs(
+      sf,
+      file.path,
+      resolveImport,
+      symbolsByFile
+    );
+    importReferences.push(...importRefs);
 
-    function tryResolveViaTypeChecker(
+    function inspectTypeCheckerTarget(
       expr: ts.Expression
-    ): { targetFile: string; targetSymbol: string } | null {
+    ):
+      | { kind: "repo"; targetFile: string; targetSymbol: string }
+      | { kind: "external-or-builtin" }
+      | null {
       try {
         const symbol = checker.getSymbolAtLocation(expr);
         if (!symbol) {
@@ -321,9 +608,11 @@ function resolveCallEdges(
         const targetFile =
           absToRel.get(declSource) ?? absToRel.get(declSource.toLowerCase());
         if (!targetFile) {
-          return null;
+          // Resolved to a lib.*.d.ts or node_modules declaration outside repo sources.
+          return { kind: "external-or-builtin" };
         }
-        const declLine = decl.getSourceFile().getLineAndCharacterOfPosition(decl.getStart()).line + 1;
+        const declLine =
+          decl.getSourceFile().getLineAndCharacterOfPosition(decl.getStart()).line + 1;
         const targetSyms = symbolsByFile.get(targetFile) ?? [];
         const matched =
           targetSyms.find((s) => declLine >= s.startLine && declLine <= s.endLine) ??
@@ -331,16 +620,36 @@ function resolveCallEdges(
         if (!matched) {
           return null;
         }
-        return { targetFile, targetSymbol: matched.name };
+        return { kind: "repo", targetFile, targetSymbol: matched.name };
       } catch {
         return null;
       }
     }
 
+    function isStaticExternalOrBuiltinCall(expr: ts.Expression): boolean {
+      if (ts.isIdentifier(expr)) {
+        return (
+          bindings.externalBindings.has(expr.text) || JS_AND_NODE_GLOBALS.has(expr.text)
+        );
+      }
+      if (ts.isPropertyAccessExpression(expr)) {
+        let root: ts.Expression = expr.expression;
+        while (ts.isPropertyAccessExpression(root)) {
+          root = root.expression;
+        }
+        if (ts.isIdentifier(root)) {
+          return (
+            bindings.externalBindings.has(root.text) ||
+            JS_AND_NODE_GLOBALS.has(root.text)
+          );
+        }
+      }
+      return false;
+    }
+
     function visitCalls(node: ts.Node): void {
       if (ts.isCallExpression(node)) {
         const expr = node.expression;
-        // Skip require() and dynamic import() because they are module edges, not symbol calls.
         const isRequire = ts.isIdentifier(expr) && expr.text === "require";
         const isDynImport = expr.kind === ts.SyntaxKind.ImportKeyword;
 
@@ -349,11 +658,17 @@ function resolveCallEdges(
           const snippet = (fileLines[line - 1] ?? "").trimEnd();
           let resolvedTarget: { targetFile: string; targetSymbol: string } | null = null;
           let method: "typechecker" | "static-binding" = "typechecker";
+          let isExternalOrBuiltin = false;
 
-          const tcMatch = tryResolveViaTypeChecker(expr);
-          if (tcMatch) {
-            resolvedTarget = tcMatch;
+          const tcMatch = inspectTypeCheckerTarget(expr);
+          if (tcMatch?.kind === "repo") {
+            resolvedTarget = {
+              targetFile: tcMatch.targetFile,
+              targetSymbol: tcMatch.targetSymbol
+            };
             method = "typechecker";
+          } else if (tcMatch?.kind === "external-or-builtin") {
+            isExternalOrBuiltin = true;
           } else if (ts.isIdentifier(expr)) {
             const direct = bindings.directBindings.get(expr.text);
             if (direct) {
@@ -369,6 +684,8 @@ function resolveCallEdges(
                 };
                 method = "static-binding";
               }
+            } else if (isStaticExternalOrBuiltinCall(expr)) {
+              isExternalOrBuiltin = true;
             }
           } else if (
             ts.isPropertyAccessExpression(expr) &&
@@ -381,7 +698,11 @@ function resolveCallEdges(
                 resolvedTarget = { targetFile: nsFile, targetSymbol: matched.name };
                 method = "static-binding";
               }
+            } else if (isStaticExternalOrBuiltinCall(expr)) {
+              isExternalOrBuiltin = true;
             }
+          } else if (isStaticExternalOrBuiltinCall(expr)) {
+            isExternalOrBuiltin = true;
           }
 
           if (resolvedTarget) {
@@ -399,11 +720,14 @@ function resolveCallEdges(
                 toSymbol: resolvedTarget.targetSymbol,
                 line,
                 snippet,
+                isTypeOnly: false,
                 resolutionMethod: method
               });
             }
+          } else if (isExternalOrBuiltin) {
+            externalOrBuiltinCallsCount += 1;
           } else {
-            unresolvedCallsCount += 1;
+            dynamicOrUnresolvedCallsCount += 1;
           }
         }
       }
@@ -414,48 +738,18 @@ function resolveCallEdges(
     ts.forEachChild(sf, visitCalls);
   }
 
-  return { callEdges, unresolvedCallsCount };
+  return {
+    callEdges,
+    externalOrBuiltinCallsCount,
+    dynamicOrUnresolvedCallsCount,
+    importReferences
+  };
 }
 
-/**
- * Finds elementary cycles on the resolved source-file import graph using
- * Tarjan's SCC decomposition followed by bounded DFS per SCC.
- */
-function findImportCycles(
-  fileNodes: readonly FileNode[],
-  importEdges: readonly DependencyEdge[]
-): CycleRecord[] {
-  const roleByFile = new Map<string, FileRole>(fileNodes.map((f) => [f.path, f.role]));
-  const sourceFiles = fileNodes
-    .filter((f) => f.role === "source")
-    .map((f) => f.path)
-    .sort(compareStringsDeterministic);
-
-  const adj = new Map<string, string[]>();
-  const edgeLookup = new Map<string, DependencyEdge>();
-  for (const file of sourceFiles) {
-    adj.set(file, []);
-  }
-
-  for (const edge of importEdges) {
-    if (roleByFile.get(edge.fromFile) !== "source" || roleByFile.get(edge.toFile) !== "source") {
-      continue;
-    }
-    const list = adj.get(edge.fromFile);
-    if (list && !list.includes(edge.toFile)) {
-      list.push(edge.toFile);
-    }
-    const key = `${edge.fromFile}->${edge.toFile}`;
-    if (!edgeLookup.has(key)) {
-      edgeLookup.set(key, edge);
-    }
-  }
-
-  for (const neighbors of adj.values()) {
-    neighbors.sort(compareStringsDeterministic);
-  }
-
-  // Tarjan's Strongly Connected Components
+function computeTarjanSccs(
+  nodes: readonly string[],
+  adj: ReadonlyMap<string, readonly string[]>
+): string[][] {
   let indexCounter = 0;
   const indices = new Map<string, number>();
   const lowlink = new Map<string, number>();
@@ -494,100 +788,209 @@ function findImportCycles(
     }
   }
 
-  for (const node of sourceFiles) {
+  for (const node of nodes) {
     if (!indices.has(node)) {
       strongConnect(node);
     }
   }
 
-  const cycles: CycleRecord[] = [];
-  const seenNormalizedCycles = new Set<string>();
-  const MAX_CYCLES_PER_SCC = 50;
+  return sccs;
+}
 
-  for (const scc of sccs) {
-    const sccSet = new Set(scc);
-    if (scc.length === 1) {
-      const single = scc[0]!;
-      if ((adj.get(single) ?? []).includes(single)) {
-        const edge = edgeLookup.get(`${single}->${single}`);
-        const evidence: CodeEvidence[] = edge
-          ? [
-              {
-                source: "code",
-                file: edge.fromFile,
-                startLine: edge.line,
-                endLine: edge.line,
-                snippet: edge.snippet
-              }
-            ]
-          : [];
-        cycles.push({
-          files: [single, single],
-          roles: ["source", "source"],
-          edgeEvidence: evidence
-        });
-      }
+/**
+ * Finds elementary cycles on the resolved source-file import graph, separated into:
+ * - "runtime": every hop has at least one non-type-only import/require edge
+ * - "type-only": at least one hop exists solely via `import type` / `export type`
+ */
+function findImportCycles(
+  fileNodes: readonly FileNode[],
+  importEdges: readonly DependencyEdge[]
+): { cycles: CycleRecord[]; runtimeCycleCount: number; typeOnlyCycleCount: number } {
+  const roleByFile = new Map<string, FileRole>(fileNodes.map((f) => [f.path, f.role]));
+  const sourceFiles = fileNodes
+    .filter((f) => f.role === "source")
+    .map((f) => f.path)
+    .sort(compareStringsDeterministic);
+
+  const runtimeAdj = new Map<string, string[]>();
+  const fullAdj = new Map<string, string[]>();
+  const runtimeEdgeLookup = new Map<string, DependencyEdge>();
+  const anyEdgeLookup = new Map<string, DependencyEdge>();
+
+  for (const file of sourceFiles) {
+    runtimeAdj.set(file, []);
+    fullAdj.set(file, []);
+  }
+
+  for (const edge of importEdges) {
+    if (roleByFile.get(edge.fromFile) !== "source" || roleByFile.get(edge.toFile) !== "source") {
       continue;
     }
+    const key = `${edge.fromFile}->${edge.toFile}`;
 
-    let foundInScc = 0;
-    for (let startIdx = 0; startIdx < scc.length && foundInScc < MAX_CYCLES_PER_SCC; startIdx += 1) {
-      const start = scc[startIdx]!;
-      const allowed = new Set(scc.slice(startIdx));
-      const path: string[] = [start];
-      const inPath = new Set<string>([start]);
+    const fullList = fullAdj.get(edge.fromFile);
+    if (fullList && !fullList.includes(edge.toFile)) {
+      fullList.push(edge.toFile);
+    }
+    if (!anyEdgeLookup.has(key) || (!edge.isTypeOnly && anyEdgeLookup.get(key)?.isTypeOnly)) {
+      anyEdgeLookup.set(key, edge);
+    }
 
-      function dfs(current: string): void {
-        if (foundInScc >= MAX_CYCLES_PER_SCC) {
-          return;
-        }
-        for (const next of adj.get(current) ?? []) {
-          if (!sccSet.has(next) || !allowed.has(next)) {
-            continue;
-          }
-          if (next === start) {
-            const cycleFiles = [...path, start];
-            const key = cycleFiles.join("->");
-            if (!seenNormalizedCycles.has(key)) {
-              seenNormalizedCycles.add(key);
-              const evidence: CodeEvidence[] = [];
-              for (let i = 0; i < cycleFiles.length - 1; i += 1) {
-                const e = edgeLookup.get(`${cycleFiles[i]}->${cycleFiles[i + 1]}`);
-                if (e) {
-                  evidence.push({
-                    source: "code",
-                    file: e.fromFile,
-                    startLine: e.line,
-                    endLine: e.line,
-                    snippet: e.snippet
-                  });
-                }
-              }
-              cycles.push({
-                files: cycleFiles,
-                roles: cycleFiles.map((f) => roleByFile.get(f) ?? "source"),
-                edgeEvidence: evidence
-              });
-              foundInScc += 1;
-            }
-          } else if (!inPath.has(next)) {
-            inPath.add(next);
-            path.push(next);
-            dfs(next);
-            path.pop();
-            inPath.delete(next);
-          }
-        }
+    if (!edge.isTypeOnly) {
+      const rtList = runtimeAdj.get(edge.fromFile);
+      if (rtList && !rtList.includes(edge.toFile)) {
+        rtList.push(edge.toFile);
       }
-
-      dfs(start);
+      if (!runtimeEdgeLookup.has(key)) {
+        runtimeEdgeLookup.set(key, edge);
+      }
     }
   }
 
-  cycles.sort((a, b) =>
-    compareStringsDeterministic(a.files.join("->"), b.files.join("->"))
+  for (const list of runtimeAdj.values()) {
+    list.sort(compareStringsDeterministic);
+  }
+  for (const list of fullAdj.values()) {
+    list.sort(compareStringsDeterministic);
+  }
+
+  const cycles: CycleRecord[] = [];
+  const MAX_CYCLES_PER_SCC = 50;
+
+  function extractCyclesFromSccs(
+    sccs: string[][],
+    adj: ReadonlyMap<string, readonly string[]>,
+    kind: CycleKind,
+    requireTypeOnlyHop: boolean
+  ): void {
+    const seenCycles = new Set<string>();
+
+    for (const scc of sccs) {
+      const sccSet = new Set(scc);
+      const sccId = `${kind}:${scc.join("|")}`;
+
+      if (scc.length === 1) {
+        const single = scc[0]!;
+        if ((adj.get(single) ?? []).includes(single)) {
+          const hopKey = `${single}->${single}`;
+          const hasRuntime = runtimeEdgeLookup.has(hopKey);
+          if (requireTypeOnlyHop && hasRuntime) {
+            continue;
+          }
+          const edge = hasRuntime ? runtimeEdgeLookup.get(hopKey) : anyEdgeLookup.get(hopKey);
+          const evidence: CodeEvidence[] = edge
+            ? [
+                {
+                  source: "code",
+                  file: edge.fromFile,
+                  startLine: edge.line,
+                  endLine: edge.line,
+                  snippet: edge.snippet
+                }
+              ]
+            : [];
+          cycles.push({
+            sccId,
+            sccFiles: scc,
+            cycleKind: kind,
+            files: [single, single],
+            roles: ["source", "source"],
+            edgeEvidence: evidence
+          });
+        }
+        continue;
+      }
+
+      let foundInScc = 0;
+      for (
+        let startIdx = 0;
+        startIdx < scc.length && foundInScc < MAX_CYCLES_PER_SCC;
+        startIdx += 1
+      ) {
+        const start = scc[startIdx]!;
+        const allowed = new Set(scc.slice(startIdx));
+        const path: string[] = [start];
+        const inPath = new Set<string>([start]);
+
+        function dfs(current: string): void {
+          if (foundInScc >= MAX_CYCLES_PER_SCC) {
+            return;
+          }
+          for (const next of adj.get(current) ?? []) {
+            if (!sccSet.has(next) || !allowed.has(next)) {
+              continue;
+            }
+            if (next === start) {
+              const cycleFiles = [...path, start];
+              const key = cycleFiles.join("->");
+              if (!seenCycles.has(key)) {
+                seenCycles.add(key);
+
+                let usesTypeOnlyOnlyHop = false;
+                const evidence: CodeEvidence[] = [];
+                for (let i = 0; i < cycleFiles.length - 1; i += 1) {
+                  const hopKey = `${cycleFiles[i]}->${cycleFiles[i + 1]}`;
+                  const rtEdge = runtimeEdgeLookup.get(hopKey);
+                  if (!rtEdge) {
+                    usesTypeOnlyOnlyHop = true;
+                  }
+                  const chosen = rtEdge ?? anyEdgeLookup.get(hopKey);
+                  if (chosen) {
+                    evidence.push({
+                      source: "code",
+                      file: chosen.fromFile,
+                      startLine: chosen.line,
+                      endLine: chosen.line,
+                      snippet: chosen.snippet
+                    });
+                  }
+                }
+
+                if (requireTypeOnlyHop && !usesTypeOnlyOnlyHop) {
+                  continue;
+                }
+
+                cycles.push({
+                  sccId,
+                  sccFiles: scc,
+                  cycleKind: kind,
+                  files: cycleFiles,
+                  roles: cycleFiles.map((f) => roleByFile.get(f) ?? "source"),
+                  edgeEvidence: evidence
+                });
+                foundInScc += 1;
+              }
+            } else if (!inPath.has(next)) {
+              inPath.add(next);
+              path.push(next);
+              dfs(next);
+              path.pop();
+              inPath.delete(next);
+            }
+          }
+        }
+
+        dfs(start);
+      }
+    }
+  }
+
+  const runtimeSccs = computeTarjanSccs(sourceFiles, runtimeAdj);
+  extractCyclesFromSccs(runtimeSccs, runtimeAdj, "runtime", false);
+
+  const fullSccs = computeTarjanSccs(sourceFiles, fullAdj);
+  extractCyclesFromSccs(fullSccs, fullAdj, "type-only", true);
+
+  cycles.sort(
+    (a, b) =>
+      compareStringsDeterministic(a.cycleKind, b.cycleKind) ||
+      compareStringsDeterministic(a.files.join("->"), b.files.join("->"))
   );
-  return cycles;
+
+  const runtimeCycleCount = cycles.filter((c) => c.cycleKind === "runtime").length;
+  const typeOnlyCycleCount = cycles.filter((c) => c.cycleKind === "type-only").length;
+
+  return { cycles, runtimeCycleCount, typeOnlyCycleCount };
 }
 
 /**
@@ -638,6 +1041,35 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
     symbols.push(...fileSyms);
   }
 
+  // Resolve exports (attaching resolved target files for re-exports)
+  const fileExports: FileExportRecord[] = [];
+  for (const pf of parsedFiles) {
+    for (const exp of pf.exports) {
+      const rec: FileExportRecord = {
+        file: pf.path,
+        name: exp.name,
+        style: exp.style,
+        isTypeOnly: exp.isTypeOnly,
+        line: exp.line,
+        snippet: exp.snippet
+      };
+      if (exp.sourceSpecifier !== undefined) {
+        rec.sourceSpecifier = exp.sourceSpecifier;
+        const outcome = resolveImport(pf.path, exp.sourceSpecifier);
+        if (outcome.resolved) {
+          rec.resolvedTargetFile = outcome.targetFile;
+        }
+      }
+      fileExports.push(rec);
+    }
+  }
+  fileExports.sort(
+    (a, b) =>
+      compareStringsDeterministic(a.file, b.file) ||
+      a.line - b.line ||
+      compareStringsDeterministic(a.name, b.name)
+  );
+
   // Resolve import edges and collect unresolved imports
   const importEdges: DependencyEdge[] = [];
   const seenImportEdges = new Set<string>();
@@ -647,7 +1079,7 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
     for (const imp of pf.imports) {
       const outcome = resolveImport(pf.path, imp.specifier);
       if (outcome.resolved) {
-        const edgeKey = `${pf.path}->${outcome.targetFile}@${imp.line}`;
+        const edgeKey = `${pf.path}->${outcome.targetFile}@${imp.line}:${imp.isTypeOnly ? "type" : "rt"}`;
         if (!seenImportEdges.has(edgeKey)) {
           seenImportEdges.add(edgeKey);
           importEdges.push({
@@ -672,7 +1104,7 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
     }
   }
 
-  // Compute reachability from package.json entry points (following imports + forwarding re-exports)
+  // Compute file reachability from package.json entry points
   const forwardAdj = new Map<string, string[]>();
   for (const edge of importEdges) {
     const list = forwardAdj.get(edge.fromFile) ?? [];
@@ -680,11 +1112,11 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
     forwardAdj.set(edge.fromFile, list);
   }
 
-  const reachableFromPackage = new Set<string>();
-  const queue = [...pkgConfig.entryPoints.keys()].sort(compareStringsDeterministic);
-  for (const ep of queue) {
-    reachableFromPackage.add(ep);
-  }
+  const packageEntryPoints = [...pkgConfig.entryPoints.keys()].sort(
+    compareStringsDeterministic
+  );
+  const reachableFromPackage = new Set<string>(packageEntryPoints);
+  const queue = [...packageEntryPoints];
   while (queue.length > 0) {
     const cur = queue.shift()!;
     for (const next of forwardAdj.get(cur) ?? []) {
@@ -731,8 +1163,13 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
     return node;
   });
 
-  // Resolve call edges via TypeChecker + explicit static bindings
-  const { callEdges, unresolvedCallsCount } = resolveCallEdges(
+  // Resolve call edges via TypeChecker + explicit static bindings and split unresolved calls
+  const {
+    callEdges,
+    externalOrBuiltinCallsCount,
+    dynamicOrUnresolvedCallsCount,
+    importReferences
+  } = resolveCallsAndImportRefs(
     scan.repoPath,
     scan.files,
     tsInfo.compilerOptions,
@@ -756,7 +1193,17 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
       compareStringsDeterministic(a.specifier, b.specifier)
   );
 
-  const cycles = findImportCycles(files, importEdges);
+  importReferences.sort(
+    (a, b) =>
+      compareStringsDeterministic(a.fromFile, b.fromFile) ||
+      compareStringsDeterministic(a.toFile, b.toFile) ||
+      a.line - b.line
+  );
+
+  const { cycles, runtimeCycleCount, typeOnlyCycleCount } = findImportCycles(
+    files,
+    importEdges
+  );
 
   let crossRoleImportEdges = 0;
   const crossRoleBreakdown: Record<string, number> = {};
@@ -777,17 +1224,22 @@ export function buildDependencyGraph(repoRoot: string): DependencyGraph {
       compareStringsDeterministic(a.message, b.message)
   );
 
-  void basename;
-  void join;
-
   return {
+    repoPath: scan.repoPath,
     files,
     symbols,
     edges,
+    exports: fileExports,
+    importReferences,
+    packageEntryPoints,
     unresolvedImports,
     cycles,
+    runtimeCycleCount,
+    typeOnlyCycleCount,
     warnings,
-    unresolvedCallsCount,
+    externalOrBuiltinCallsCount,
+    dynamicOrUnresolvedCallsCount,
+    unresolvedCallsCount: externalOrBuiltinCallsCount + dynamicOrUnresolvedCallsCount,
     callResolutionNote: DEFAULT_CALL_RESOLUTION_NOTE,
     crossRoleImportEdges,
     crossRoleBreakdown

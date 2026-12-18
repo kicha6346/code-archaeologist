@@ -41,6 +41,7 @@ export type NonEmptyEvidence = [Evidence, ...Evidence[]];
 export type FindingKind =
   | "circular-dependency"
   | "unused-export"
+  | "high-complexity"
   | "hotspot"
   | "hidden-coupling";
 
@@ -193,23 +194,57 @@ export interface DependencyEdge {
   toSymbol?: string;
   line: number;
   snippet: string;
-  isTypeOnly?: boolean;
+  isTypeOnly: boolean;
   resolutionMethod?: "import" | "typechecker" | "static-binding";
 }
 
+export type CycleKind = "runtime" | "type-only";
+
 export interface CycleRecord {
+  sccId: string;
+  sccFiles: string[];
+  cycleKind: CycleKind;
   files: string[];
   roles: FileRole[];
   edgeEvidence: CodeEvidence[];
 }
 
+export interface FileExportRecord {
+  file: string;
+  name: string;
+  style: ExportStyle;
+  isTypeOnly: boolean;
+  sourceSpecifier?: string;
+  resolvedTargetFile?: string;
+  line: number;
+  snippet: string;
+}
+
+export interface ImportReferenceRecord {
+  fromFile: string;
+  toFile: string;
+  importedNames: string[];
+  isTypeOnly: boolean;
+  isNamespaceLike: boolean;
+  accessedProperties: string[];
+  line: number;
+}
+
 export interface DependencyGraph {
+  repoPath: string;
   files: FileNode[];
   symbols: SymbolNode[];
   edges: DependencyEdge[];
+  exports: FileExportRecord[];
+  importReferences: ImportReferenceRecord[];
+  packageEntryPoints: string[];
   unresolvedImports: UnresolvedImport[];
   cycles: CycleRecord[];
+  runtimeCycleCount: number;
+  typeOnlyCycleCount: number;
   warnings: AnalysisWarning[];
+  externalOrBuiltinCallsCount: number;
+  dynamicOrUnresolvedCallsCount: number;
   unresolvedCallsCount: number;
   callResolutionNote: string;
   crossRoleImportEdges: number;
@@ -270,7 +305,13 @@ export interface AnalysisStats {
   totalImportEdges: number;
   totalCallEdges: number;
   totalUnresolvedImports: number;
+  externalOrBuiltinCallsCount: number;
+  dynamicOrUnresolvedCallsCount: number;
+  excludedPackageEntryExportsCount: number;
+  runtimeCycleSccs: number;
+  typeOnlyCycleSccs: number;
   totalFindings: number;
+  findingsByKind: Record<FindingKind, number>;
   totalWarnings: number;
 }
 
@@ -286,6 +327,7 @@ export interface AnalysisResult {
   symbols: SymbolNode[];
   edges: DependencyEdge[];
   unresolvedImports: UnresolvedImport[];
+  cycles: CycleRecord[];
   gitStats: Record<string, FileGitStats>;
   coChanges: CoChangePair[];
   findings: Finding[];
