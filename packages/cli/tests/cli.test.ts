@@ -27,6 +27,7 @@ describe("CLI commands (Phase D)", () => {
     const outDir = createTempDir("ca-cli-");
     const jsonPath = join(outDir, "analysis.json");
     const mdPath = join(outDir, "report.md");
+    const htmlPath = join(outDir, "report.html");
     const report2Path = join(outDir, "report2.md");
     const fixture = resolve(REPO_ROOT, "fixtures/ts-paths-and-barrels");
 
@@ -37,12 +38,16 @@ describe("CLI commands (Phase D)", () => {
       jsonPath,
       "--markdown",
       mdPath,
+      "--html",
+      htmlPath,
       "--fixed-timestamp",
       "2026-01-01T00:00:00.000Z"
     ]);
     expect(code1).toBe(0);
     expect(existsSync(jsonPath)).toBe(true);
     expect(existsSync(mdPath)).toBe(true);
+    expect(existsSync(htmlPath)).toBe(true);
+    expect(readFileSync(htmlPath, "utf8")).toContain("<!doctype html>");
 
     const parsed = JSON.parse(readFileSync(jsonPath, "utf8")) as {
       schemaVersion: string;

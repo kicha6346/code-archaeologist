@@ -1,5 +1,6 @@
 import type {
   AnalysisResult,
+  CodebaseSearchResponse,
   Evidence,
   Finding
 } from "@code-archaeologist/engine/types";
@@ -9,6 +10,7 @@ import {
   fetchAnalyses,
   fetchAnalysis,
   getReportDownloadUrl,
+  searchAnalysisCodebase,
   type AnalysisSummaryItem
 } from "./api.js";
 import { DependencyGraphView } from "./components/DependencyGraphView.js";
@@ -24,12 +26,16 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [leftTab, setLeftTab] = useState<"graph" | "overview">("graph");
-  const [rightSection, setRightSection] = useState<"findings" | "investigate">(
-    "findings"
-  );
+  const [rightSection, setRightSection] = useState<
+    "findings" | "investigate" | "ask"
+  >("findings");
   const [investigateTab, setInvestigateTab] = useState<
     "code" | "history" | "impact"
   >("code");
+
+  const [askQuery, setAskQuery] = useState<string>("");
+  const [askResult, setAskResult] = useState<CodebaseSearchResponse | null>(null);
+  const [askLoading, setAskLoading] = useState<boolean>(false);
 
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -150,6 +156,22 @@ export function App() {
     },
     [handleJumpToCode]
   );
+
+  const handleAskSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeId || !askQuery.trim()) {
+      return;
+    }
+    setAskLoading(true);
+    try {
+      const res = await searchAnalysisCodebase(activeId, askQuery.trim());
+      setAskResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAskLoading(false);
+    }
+  };
 
   const confidenceCounts = useMemo(() => {
     if (!analysis) {
@@ -389,6 +411,17 @@ export function App() {
                   >
                     Investigate &amp; Code
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightSection("ask")}
+                    className={`rounded px-2.5 py-1 font-medium ${
+                      rightSection === "ask"
+                        ? "bg-sky-500/20 text-sky-200 border border-sky-500/50"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Ask Codebase
+                  </button>
                 </div>
                 {selectedFile && (
                   <span className="truncate font-mono text-[11px] text-sky-300">
@@ -404,7 +437,7 @@ export function App() {
                     selectedFindingId={selectedFindingId}
                     onSelectEvidence={handleSelectEvidence}
                   />
-                ) : (
+                ) : rightSection === "investigate" ? (
                   <InvestigatePanel
                     analysisId={activeId}
                     analysis={analysis}
@@ -415,6 +448,98 @@ export function App() {
                     onChangeTab={setInvestigateTab}
                     onJumpToCode={handleJumpToCode}
                   />
+                ) : (
+                  <div className="flex h-full flex-col gap-2 text-xs">
+                    <form onSubmit={handleAskSubmit} className="flex gap-2">
+                      <input
+                        type="search"
+                        value={askQuery}
+                        onChange={(e) => setAskQuery(e.target.value)}
+                        placeholder="Search symbols, files, cycles, hotspots (deterministic, no API key)..."
+                        className="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={askLoading}
+                        className="rounded bg-sky-600 px-3 py-1.5 font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                      >
+                        {askLoading ? "Searching..." : "Search"}
+                      </button>
+                    </form>
+                    <div className="flex-1 space-y-2 overflow-y-auto pr-1">
+                      {!askResult ? (
+                        <div className="rounded border border-slate-800 bg-slate-900/50 p-4 text-slate-400">
+                          Enter a symbol, file path, or keyword (e.g. <code>context</code>, <code>router</code>, <code>cycle</code>) to retrieve ranked graph &amp; finding evidence.
+                        </div>
+                      ) : askResult.hits.length === 0 ? (
+                        <div className="rounded border border-slate-800 bg-slate-900/50 p-4 text-slate-400">
+                          No evidence matched &ldquo;{askResult.query}&rdquo;.
+                        </div>
+                      ) : (
+                        askResult.hits.map((hit) => (
+                          <div
+                            key={hit.id}
+                            className="rounded border border-slate-800 bg-slate-900/60 p-2.5"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  hit.confidence === "confirmed"
+                                    ? "bg-emerald-500/15 text-emerald-300"
+                                    : "bg-amber-500/15 text-amber-300"
+                                }`}
+                              >
+                                {hit.confidence}
+                              </span>
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                {hit.kind}
+                              </span>
+                              <span className="font-medium text-slate-100">
+                                {hit.title}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              {hit.subtitle} — {hit.confidenceReason}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {hit.evidence.map((ev, idx) =>
+                                ev.source === "code" ? (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    onClick={() =>
+                                      handleJumpToCode(
+                                        ev.file,
+                                        ev.startLine,
+                                        ev.endLine
+                                      )
+                                    }
+                                    className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-300 hover:bg-sky-500/20"
+                                  >
+                                    CODE {ev.file}:{ev.startLine}
+                                  </button>
+                                ) : ev.source === "git" ? (
+                                  <span
+                                    key={idx}
+                                    className="rounded border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-[11px] text-purple-200"
+                                  >
+                                    GIT: {ev.summary}
+                                  </span>
+                                ) : (
+                                  <span
+                                    key={idx}
+                                    className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300"
+                                  >
+                                    METRIC {ev.name}={ev.value}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
             </section>

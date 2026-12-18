@@ -161,6 +161,13 @@ describe("server API and security confinement (Phase E)", () => {
       );
       expect(htmlRes.status).toBe(200);
       expect(await htmlRes.text()).toContain("<!doctype html>");
+
+      const searchRes = await fetch(
+        `${srv.baseUrl}/api/analyses/srv-fixture/search?q=ping`
+      );
+      expect(searchRes.status).toBe(200);
+      const searchJson = (await searchRes.json()) as { hits: Array<{ id: string }> };
+      expect(searchJson.hits.length).toBeGreaterThanOrEqual(1);
     } finally {
       await srv.close();
     }

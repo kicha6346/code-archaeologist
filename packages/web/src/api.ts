@@ -1,6 +1,7 @@
 import type {
   AnalysisResult,
   AnalysisStats,
+  CodebaseSearchResponse,
   ImpactResult
 } from "@code-archaeologist/engine/types";
 
@@ -86,4 +87,14 @@ export function getReportDownloadUrl(
   format: "markdown" | "html"
 ): string {
   return `/api/analyses/${encodeURIComponent(id)}/report?format=${format}`;
+}
+
+export async function searchAnalysisCodebase(
+  id: string,
+  query: string
+): Promise<CodebaseSearchResponse> {
+  const res = await fetch(
+    `/api/analyses/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`
+  );
+  return readJsonOrThrow<CodebaseSearchResponse>(res);
 }

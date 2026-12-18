@@ -316,6 +316,22 @@ export interface ImpactResult {
   note?: string;
 }
 
+export interface SearchHitItem {
+  id: string;
+  kind: "finding" | "symbol" | "file" | "co-change";
+  title: string;
+  subtitle: string;
+  confidence: Confidence;
+  confidenceReason: string;
+  score: number;
+  evidence: Evidence[];
+}
+
+export interface CodebaseSearchResponse {
+  query: string;
+  hits: SearchHitItem[];
+}
+
 export interface AnalysisStats {
   totalFiles: number;
   totalSymbols: number;

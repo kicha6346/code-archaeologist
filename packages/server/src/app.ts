@@ -16,6 +16,7 @@ import {
   renderHtmlReport,
   renderMarkdownReport,
   scanRepository,
+  searchCodebase,
   type AnalysisResult
 } from "@code-archaeologist/engine";
 
@@ -283,6 +284,21 @@ export function createApp(options: ServerOptions): Express {
       `attachment; filename="${slugifyRepoId(analysis.repoName)}-report.md"`
     );
     res.send(renderMarkdownReport(analysis));
+  });
+
+  app.get("/api/analyses/:id/search", (req: Request, res: Response) => {
+    const id = getParamString(req.params.id);
+    if (!isValidId(id)) {
+      res.status(400).json({ error: "Invalid analysis id." });
+      return;
+    }
+    const analysis = cache.get(id);
+    if (!analysis) {
+      res.status(404).json({ error: `Analysis '${id}' not found.` });
+      return;
+    }
+    const q = typeof req.query.q === "string" ? req.query.q : "";
+    res.json(searchCodebase(analysis, q));
   });
 
   app.post("/api/analyze", (req: Request, res: Response) => {

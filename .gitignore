@@ -1,5 +1,6 @@
-# Demo target repositories (cloned locally via scripts/fetch-demo-targets.mjs)
+# Demo target repositories and analysis caches
 demo-targets/
+.archaeologist-cache/
 
 # Dependencies and build outputs
 node_modules/
