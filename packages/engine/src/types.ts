@@ -271,6 +271,7 @@ export interface FileGitStats {
   linesAdded: number;
   linesDeleted: number;
   churn: number;
+  recentCommits: string[];
 }
 
 export interface CoChangePair {
@@ -281,11 +282,25 @@ export interface CoChangePair {
   totalCommitsB: number;
   jaccard: number;
   folderDistance: number;
+  sharedCommitHashes: string[];
+}
+
+export interface GitMineResult {
+  gitAvailable: boolean;
+  isShallow: boolean;
+  mergePolicyNote: string;
+  bulkCommitThreshold: number;
+  skippedBulkCommitsCount: number;
+  gitStats: Record<string, FileGitStats>;
+  coChanges: CoChangePair[];
+  warnings: AnalysisWarning[];
+  elapsedMs: number;
 }
 
 export interface ImpactDependent {
   target: string;
   kind: "file" | "symbol";
+  role: FileRole;
   distance: number;
   path: string[];
   edgeEvidence: CodeEvidence[];
@@ -321,6 +336,7 @@ export interface AnalysisResult {
   repoPath: string;
   analyzedAt: string;
   gitAvailable: boolean;
+  gitNote: string;
   callResolutionNote: string;
   stats: AnalysisStats;
   files: FileNode[];

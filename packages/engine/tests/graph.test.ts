@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildDependencyGraph } from "../src/index.js";
@@ -115,37 +114,4 @@ describe("resolver and dependency graph (Phase B)", () => {
     });
     expect(graph.unresolvedCallsCount).toBeGreaterThanOrEqual(1);
   });
-
-  const expressDir = resolve(REPO_ROOT, "demo-targets/express");
-  it.skipIf(!existsSync(expressDir))(
-    "builds dependency graph cleanly on demo-targets/express",
-    () => {
-      const graph = buildDependencyGraph(expressDir);
-      expect(graph.files).toHaveLength(142);
-
-      const indexNode = graph.files.find((f) => f.path === "index.js");
-      expect(indexNode?.isEntryPoint).toBe(true);
-
-      const libExpress = graph.files.find((f) => f.path === "lib/express.js");
-      expect(libExpress?.reachableFromPackageEntry).toBe(true);
-
-      expect(graph.crossRoleImportEdges).toBeGreaterThan(0);
-    }
-  );
-
-  const honoDir = resolve(REPO_ROOT, "demo-targets/hono");
-  it.skipIf(!existsSync(honoDir))(
-    "builds dependency graph cleanly on demo-targets/hono",
-    { timeout: 30_000 },
-    () => {
-      const graph = buildDependencyGraph(honoDir);
-      expect(graph.files.length).toBeGreaterThanOrEqual(350);
-
-      const srcIndex = graph.files.find((f) => f.path === "src/index.ts");
-      expect(srcIndex?.isEntryPoint).toBe(true);
-      expect(srcIndex?.reachableFromPackageEntry).toBe(true);
-
-      expect(graph.crossRoleImportEdges).toBeGreaterThan(0);
-    }
-  );
 });

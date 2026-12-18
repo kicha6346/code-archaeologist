@@ -3,8 +3,15 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     fileParallelism: false,
-    testTimeout: 90_000,
+    isolate: false,
+    testTimeout: 30_000,
     include: ["packages/*/tests/**/*.test.ts"],
-    exclude: ["**/node_modules/**", "**/dist/**", "demo-targets/**", "fixtures/**"]
+    exclude: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/*.full.test.ts",
+      "demo-targets/**",
+      "fixtures/**"
+    ]
   }
 });

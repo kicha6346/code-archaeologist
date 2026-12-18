@@ -1,23 +1,34 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { analyzeImpact } from "./impact.js";
 import { compareStringsDeterministic, countLines } from "./scanner.js";
 import type {
   AnalysisResult,
   CodeEvidence,
+  CoChangePair,
   Confidence,
   CycleRecord,
+  DependencyEdge,
   DependencyGraph,
-  Evidence,
   FileExportRecord,
+  FileGitStats,
   FileNode,
+  FileRole,
   Finding,
   FindingImpactSummary,
   FindingKind,
   FindingRelation,
+  GitEvidence,
+  MetricEvidence,
   NonEmptyEvidence
 } from "./types.js";
 
-export const COMPLEXITY_THRESHOLD = 20;
+export const TOP_PERCENT_FRACTION = 0.1;
+export const MIN_HIDDEN_COUPLING_SHARED_COMMITS = 3;
+export const MIN_HIDDEN_COUPLING_JACCARD = 0.15;
+export const MIN_HIDDEN_COUPLING_FOLDER_DISTANCE = 1;
+export const MAX_HIDDEN_COUPLING_FINDINGS = 25;
 
 export interface CreateFindingInput {
   id: string;
@@ -33,7 +44,8 @@ export interface CreateFindingInput {
 
 /**
  * Guarded factory for all Findings. Makes it impossible at both compile time
- * and runtime to construct a Finding without valid, non-empty evidence.
+ * and runtime to construct a Finding without valid, non-empty evidence and a
+ * single confidence label ('confirmed' or 'possible').
  */
 export function createFinding(input: CreateFindingInput): Finding {
   if (!input.id || input.id.trim().length === 0) {
@@ -78,8 +90,10 @@ export function createFinding(input: CreateFindingInput): Finding {
       if (typeof ev.summary !== "string" || ev.summary.trim().length === 0) {
         throw new Error(`Finding ${input.id} has git evidence with empty summary`);
       }
-      if (!Array.isArray(ev.commits)) {
-        throw new Error(`Finding ${input.id} has git evidence without commits array`);
+      if (!Array.isArray(ev.commits) || ev.commits.length === 0) {
+        throw new Error(
+          `Finding ${input.id} has git evidence without any commit hashes`
+        );
       }
     } else if (ev.source === "metric") {
       if (!ev.name || !Number.isFinite(ev.value) || !Number.isFinite(ev.threshold)) {
@@ -108,12 +122,14 @@ export interface InvariantCheckResult {
   errors: string[];
   checkedFindings: number;
   checkedCodeEvidences: number;
+  checkedGitCommits: number;
 }
 
 /**
- * Verifies the two non-negotiable evidence invariants across an AnalysisResult:
- * 1. Every finding has at least one Evidence entry (and single confidence).
+ * Verifies the evidence invariants across an AnalysisResult:
+ * 1. Every finding has at least one Evidence entry and a single valid confidence.
  * 2. Every CodeEvidence file exists on disk under repoRoot and 1 <= startLine <= endLine <= lineCount.
+ * 3. When gitAvailable is true, every commit hash in GitEvidence exists in the repo.
  */
 export function verifyAnalysisInvariants(
   result: AnalysisResult,
@@ -121,7 +137,10 @@ export function verifyAnalysisInvariants(
 ): InvariantCheckResult {
   const errors: string[] = [];
   const lineCountCache = new Map<string, number>();
+  const verifiedCommits = new Set<string>();
+  const failedCommits = new Set<string>();
   let checkedCodeEvidences = 0;
+  let checkedGitCommits = 0;
 
   function getFileLineCount(relFile: string): number | null {
     const cached = lineCountCache.get(relFile);
@@ -145,13 +164,38 @@ export function verifyAnalysisInvariants(
     }
   }
 
+  function verifyCommitHash(hash: string): boolean {
+    if (verifiedCommits.has(hash)) {
+      return true;
+    }
+    if (failedCommits.has(hash)) {
+      return false;
+    }
+    if (!/^[0-9a-f]{7,40}$/i.test(hash)) {
+      failedCommits.add(hash);
+      return false;
+    }
+    try {
+      execFileSync("git", ["-C", repoRoot, "cat-file", "-e", `${hash}^{commit}`], {
+        stdio: ["ignore", "ignore", "ignore"]
+      });
+      verifiedCommits.add(hash);
+      return true;
+    } catch {
+      failedCommits.add(hash);
+      return false;
+    }
+  }
+
   for (const finding of result.findings) {
     if (!Array.isArray(finding.evidence) || finding.evidence.length === 0) {
       errors.push(`Finding ${finding.id} has no evidence`);
       continue;
     }
     if (finding.confidence !== "confirmed" && finding.confidence !== "possible") {
-      errors.push(`Finding ${finding.id} has invalid confidence: ${String(finding.confidence)}`);
+      errors.push(
+        `Finding ${finding.id} has invalid confidence: ${String(finding.confidence)}`
+      );
     }
     for (const ev of finding.evidence) {
       if (ev.source === "code") {
@@ -166,6 +210,20 @@ export function verifyAnalysisInvariants(
             `Finding ${finding.id} cites out-of-range lines ${ev.file}:${ev.startLine}-${ev.endLine} (file has ${maxLines} lines)`
           );
         }
+      } else if (ev.source === "git") {
+        if (ev.commits.length === 0) {
+          errors.push(`Finding ${finding.id} has git evidence with zero commit hashes`);
+        }
+        if (result.gitAvailable) {
+          for (const hash of ev.commits) {
+            checkedGitCommits += 1;
+            if (!verifyCommitHash(hash)) {
+              errors.push(
+                `Finding ${finding.id} cites non-existent git commit ${hash}`
+              );
+            }
+          }
+        }
       }
     }
   }
@@ -174,7 +232,44 @@ export function verifyAnalysisInvariants(
     valid: errors.length === 0,
     errors,
     checkedFindings: result.findings.length,
-    checkedCodeEvidences
+    checkedCodeEvidences,
+    checkedGitCommits
+  };
+}
+
+function readCodeEvidenceSnippet(
+  repoPath: string,
+  file: FileNode,
+  symbols: readonly DependencyGraph["symbols"][number][]
+): CodeEvidence {
+  const absPath = resolve(repoPath, file.path);
+  const rawLines = existsSync(absPath)
+    ? readFileSync(absPath, "utf8").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")
+    : [];
+
+  const fileSyms = symbols.filter((s) => s.file === file.path);
+  const longestSym = [...fileSyms].sort(
+    (a, b) =>
+      b.endLine - b.startLine - (a.endLine - a.startLine) ||
+      a.startLine - b.startLine
+  )[0];
+
+  const startLine = longestSym ? longestSym.startLine : 1;
+  const endLine = longestSym
+    ? Math.min(file.lineCount, Math.max(startLine, Math.min(longestSym.endLine, startLine + 4)))
+    : Math.min(file.lineCount, 5);
+
+  const snippet =
+    rawLines.length > 0
+      ? rawLines.slice(startLine - 1, endLine).join("\n").trimEnd() || file.path
+      : file.path;
+
+  return {
+    source: "code",
+    file: file.path,
+    startLine,
+    endLine: Math.max(startLine, endLine),
+    snippet
   };
 }
 
@@ -183,7 +278,6 @@ function buildCycleFindings(cycles: readonly CycleRecord[]): {
   runtimeCycleSccs: number;
   typeOnlyCycleSccs: number;
 } {
-  // Group cycles by (cycleKind, sccId), picking the shortest representative cycle per SCC.
   const groups = new Map<string, CycleRecord[]>();
   for (const cycle of cycles) {
     const list = groups.get(cycle.sccId) ?? [];
@@ -233,17 +327,18 @@ function buildCycleFindings(cycles: readonly CycleRecord[]): {
     const fileCount = rep.sccFiles.length;
     const cycleCount = groupCycles.length;
 
+    // Claim states only the verified fact that the import cycle exists.
     const claim = isRuntime
-      ? `Runtime circular dependency across ${fileCount} source ${
+      ? `Runtime import cycle exists across ${fileCount} source ${
           fileCount === 1 ? "file" : "files"
         } (${cycleCount} ${cycleCount === 1 ? "cycle" : "cycles"} in SCC): ${chain}`
-      : `Type-only circular import across ${fileCount} source ${
+      : `Type-only import cycle exists across ${fileCount} source ${
           fileCount === 1 ? "file" : "files"
         } (${cycleCount} ${cycleCount === 1 ? "cycle" : "cycles"} in SCC, [type-only]): ${chain}`;
 
     const confidenceReason = isRuntime
-      ? "Confirmed by static import resolution: every hop in this cycle uses a runtime import or require()."
-      : "Confirmed static type-import cycle: at least one hop uses import type / export type, so TypeScript erases it at compile time with no runtime require/ESM cycle.";
+      ? "Confirmed by static import resolution across runtime import/require edges. Whether this cycle causes initialization-order bugs or tight coupling is a possible architectural concern depending on runtime evaluation order."
+      : "Confirmed static cycle using import type / export type on at least one edge. Because TypeScript erases type-only imports at compile time, runtime impact is absent and maintainability risk is possible only if switched to value imports.";
 
     findings.push(
       createFinding({
@@ -267,7 +362,6 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
 } {
   const fileByPath = new Map<string, FileNode>(graph.files.map((f) => [f.path, f]));
 
-  // 1. Compute export-level reachability from package.json main/module/exports/bin.
   const reachableAll = new Set<string>(graph.packageEntryPoints);
   const reachableSpecific = new Map<string, Set<string>>();
   const exportsByFile = new Map<string, FileExportRecord[]>();
@@ -314,7 +408,6 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
         }
       } else if (exp.style === "esm-reexport") {
         if (item.name === "*" || item.name === exp.name) {
-          // Match original exported symbol in target file when re-exported.
           enqueue(exp.resolvedTargetFile, exp.name);
         }
       }
@@ -328,7 +421,6 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
     return reachableSpecific.get(file)?.has(exportName) ?? false;
   }
 
-  // 2. Index internal import references per target file.
   const refsByTarget = new Map<string, typeof graph.importReferences>();
   for (const ref of graph.importReferences) {
     const list = refsByTarget.get(ref.toFile) ?? [];
@@ -336,33 +428,43 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
     refsByTarget.set(ref.toFile, list);
   }
 
-  function isExportReferencedInternally(exp: FileExportRecord): boolean {
+  type UsageScope = "production" | "test-example-only" | "none";
+
+  function classifyExportUsage(exp: FileExportRecord): UsageScope {
     const refs = refsByTarget.get(exp.file) ?? [];
+    let usedInProdOrConfig = false;
+    let usedInTestOrExample = false;
+
     for (const ref of refs) {
-      if (ref.importedNames.includes(exp.name)) {
-        return true;
+      const matchesExport =
+        ref.importedNames.includes(exp.name) ||
+        ref.accessedProperties.includes(exp.name) ||
+        ((exp.style === "cjs-module-exports" || exp.style === "esm-default") &&
+          (ref.importedNames.includes("default") ||
+            ref.importedNames.includes("*") ||
+            ref.isNamespaceLike)) ||
+        ((ref.isNamespaceLike || ref.importedNames.includes("*")) &&
+          ref.accessedProperties.length === 0);
+
+      if (!matchesExport) {
+        continue;
       }
-      if (ref.accessedProperties.includes(exp.name)) {
-        return true;
-      }
-      if (exp.style === "cjs-module-exports" || exp.style === "esm-default") {
-        if (
-          ref.importedNames.includes("default") ||
-          ref.importedNames.includes("*") ||
-          ref.isNamespaceLike
-        ) {
-          return true;
-        }
-      }
-      if (
-        (ref.isNamespaceLike || ref.importedNames.includes("*")) &&
-        ref.accessedProperties.length === 0
-      ) {
-        // Opaque namespace/CJS object import (`const proto = require('./application')` or `export *`)
-        return true;
+
+      const callerRole: FileRole = fileByPath.get(ref.fromFile)?.role ?? "source";
+      if (callerRole === "test" || callerRole === "example") {
+        usedInTestOrExample = true;
+      } else {
+        usedInProdOrConfig = true;
       }
     }
-    return false;
+
+    if (usedInProdOrConfig) {
+      return "production";
+    }
+    if (usedInTestOrExample) {
+      return "test-example-only";
+    }
+    return "none";
   }
 
   const findings: Finding[] = [];
@@ -374,7 +476,6 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
     if (!fileNode || fileNode.role !== "source") {
       continue;
     }
-    // Wildcard forwarding directives (`export *`, `module.exports = require(...)`) are not symbol declarations.
     if (exp.name === "*") {
       continue;
     }
@@ -390,7 +491,8 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
       continue;
     }
 
-    if (isExportReferencedInternally(exp)) {
+    const scope = classifyExportUsage(exp);
+    if (scope === "production") {
       continue;
     }
 
@@ -405,14 +507,22 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
       }
     ];
 
+    const isTestOnly = scope === "test-example-only";
+    const claim = isTestOnly
+      ? `Export '${exp.name}' in ${exp.file} is referenced only by test/example files (no production source references)`
+      : `Export '${exp.name}' in ${exp.file} has no detected internal references`;
+
+    const confidenceReason = isTestOnly
+      ? "Static analysis found imports only from test or example files and no references from source files or package.json entry points; external callers or dynamic consumers cannot be ruled out."
+      : "Static analysis found no internal imports referencing this export (including tests and examples), and it is not reachable from package.json main/module/exports; external callers, reflection, or dynamic property access cannot be ruled out.";
+
     findings.push(
       createFinding({
         id: `unused-export:${exp.file}#${exp.name}@${exp.line}`,
         kind: "unused-export",
-        claim: `Export '${exp.name}' in ${exp.file} has no detected internal references`,
+        claim,
         confidence: "possible",
-        confidenceReason:
-          "Static analysis found no internal imports referencing this export, and it is not reachable from package.json main/module/exports; external callers, reflection, or dynamic property access cannot be ruled out.",
+        confidenceReason,
         evidence
       })
     );
@@ -422,81 +532,231 @@ function buildUnusedExportFindings(graph: DependencyGraph): {
 }
 
 function buildHighComplexityFindings(graph: DependencyGraph): Finding[] {
-  const symbolsByFile = new Map<string, typeof graph.symbols>();
-  for (const sym of graph.symbols) {
-    const list = symbolsByFile.get(sym.file) ?? [];
-    list.push(sym);
-    symbolsByFile.set(sym.file, list);
+  const sourceFiles = graph.files.filter((f) => f.role === "source" && f.complexity > 1);
+  if (sourceFiles.length === 0) {
+    return [];
   }
 
-  const findings: Finding[] = [];
-  for (const file of graph.files) {
-    if (file.role !== "source" || file.complexity < COMPLEXITY_THRESHOLD) {
-      continue;
-    }
+  const ranked = [...sourceFiles].sort(
+    (a, b) =>
+      b.complexity - a.complexity || compareStringsDeterministic(a.path, b.path)
+  );
+  const topCount = Math.max(1, Math.ceil(ranked.length * TOP_PERCENT_FRACTION));
+  const selected = ranked.slice(0, topCount);
+  const cutoffComplexity = selected[selected.length - 1]!.complexity;
 
-    const absPath = resolve(graph.repoPath, file.path);
-    const rawLines = existsSync(absPath)
-      ? readFileSync(absPath, "utf8").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n")
-      : [];
-
-    const syms = symbolsByFile.get(file.path) ?? [];
-    const longestSym = [...syms].sort(
-      (a, b) =>
-        b.endLine - b.startLine - (a.endLine - a.startLine) ||
-        a.startLine - b.startLine
-    )[0];
-
-    const startLine = longestSym ? longestSym.startLine : 1;
-    const endLine = longestSym
-      ? Math.min(file.lineCount, Math.max(startLine, Math.min(longestSym.endLine, startLine + 4)))
-      : Math.min(file.lineCount, 5);
-
-    const snippet =
-      rawLines.length > 0
-        ? rawLines.slice(startLine - 1, endLine).join("\n").trimEnd() || file.path
-        : file.path;
-
-    const codeEv: CodeEvidence = {
-      source: "code",
-      file: file.path,
-      startLine,
-      endLine: Math.max(startLine, endLine),
-      snippet
-    };
-
-    const metricEv: Evidence = {
+  return selected.map((file) => {
+    const codeEv = readCodeEvidenceSnippet(graph.repoPath, file, graph.symbols);
+    const metricEv: MetricEvidence = {
       source: "metric",
       file: file.path,
-      name: "branch-complexity",
+      name: "branch-complexity-top-10pct",
       value: file.complexity,
-      threshold: COMPLEXITY_THRESHOLD
+      threshold: cutoffComplexity
     };
 
-    findings.push(
-      createFinding({
-        id: `high-complexity:${file.path}`,
-        kind: "high-complexity",
-        claim: `${file.path} has branch complexity ${file.complexity} (threshold ${COMPLEXITY_THRESHOLD})`,
-        confidence: "possible",
-        confidenceReason:
-          "Branch complexity is a confirmed static AST metric, while whether it represents maintenance risk depends on Git churn (Phase D) and runtime criticality.",
-        evidence: [metricEv, codeEv]
-      })
-    );
-  }
-
-  return findings;
+    return createFinding({
+      id: `high-complexity:${file.path}`,
+      kind: "high-complexity",
+      claim: `${file.path} ranks in the top 10% of source files by branch complexity (${file.complexity}, top-10% cutoff ${cutoffComplexity})`,
+      confidence: "confirmed",
+      confidenceReason:
+        "Confirmed static branch-complexity ranking across all source files; whether high branching indicates maintenance risk or well-factored dispatch logic is a possible interpretation.",
+      evidence: [metricEv, codeEv]
+    });
+  });
 }
 
-export interface StaticFindingsResult {
+function buildHotspotFindings(
+  graph: DependencyGraph,
+  gitStats: Record<string, FileGitStats>
+): Finding[] {
+  const scored: Array<{
+    file: FileNode;
+    stats: FileGitStats;
+    score: number;
+  }> = [];
+
+  for (const file of graph.files) {
+    if (file.role !== "source") {
+      continue;
+    }
+    const stats = gitStats[file.path];
+    if (!stats || stats.commitCount === 0 || stats.churn === 0 || file.complexity <= 0) {
+      continue;
+    }
+    scored.push({
+      file,
+      stats,
+      score: stats.churn * file.complexity
+    });
+  }
+
+  if (scored.length === 0) {
+    return [];
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.score - a.score || compareStringsDeterministic(a.file.path, b.file.path)
+  );
+  const topCount = Math.max(1, Math.ceil(scored.length * TOP_PERCENT_FRACTION));
+  const selected = scored.slice(0, topCount);
+  const cutoffScore = selected[selected.length - 1]!.score;
+
+  return selected.map(({ file, stats, score }) => {
+    const metricEv: MetricEvidence = {
+      source: "metric",
+      file: file.path,
+      name: "churn-x-complexity-top-10pct",
+      value: score,
+      threshold: cutoffScore
+    };
+    const gitEv: GitEvidence = {
+      source: "git",
+      file: file.path,
+      commits: stats.recentCommits,
+      summary: `${stats.commitCount} commits, churn=${stats.churn} (+${stats.linesAdded}/-${stats.linesDeleted}), ${stats.authors.length} authors`
+    };
+    const codeEv = readCodeEvidenceSnippet(graph.repoPath, file, graph.symbols);
+
+    return createFinding({
+      id: `hotspot:${file.path}`,
+      kind: "hotspot",
+      claim: `Hotspot: ${file.path} ranks in the top 10% by churn x complexity (score=${score}, churn=${stats.churn}, complexity=${file.complexity}, commits=${stats.commitCount})`,
+      confidence: "confirmed",
+      confidenceReason: `Confirmed static branch complexity and Git churn across ${stats.commitCount} commits (top-10% cutoff=${cutoffScore}); whether this concentration causes active defect risk or reflects stable core code is a possible interpretation.`,
+      evidence: [metricEv, gitEv, codeEv],
+      history: {
+        commits: stats.commitCount,
+        authors: stats.authors,
+        lastChangedAt: stats.lastChangedAt,
+        churn: stats.churn
+      }
+    });
+  });
+}
+
+function buildHiddenCouplingFindings(
+  graph: DependencyGraph,
+  coChanges: readonly CoChangePair[]
+): Finding[] {
+  const importPairs = new Set<string>();
+  for (const edge of graph.edges) {
+    if (edge.kind === "import") {
+      importPairs.add(`${edge.fromFile}|${edge.toFile}`);
+      importPairs.add(`${edge.toFile}|${edge.fromFile}`);
+    }
+  }
+
+  const qualifying = coChanges
+    .filter(
+      (pair) =>
+        pair.sharedCommits >= MIN_HIDDEN_COUPLING_SHARED_COMMITS &&
+        pair.jaccard >= MIN_HIDDEN_COUPLING_JACCARD &&
+        pair.folderDistance >= MIN_HIDDEN_COUPLING_FOLDER_DISTANCE &&
+        pair.sharedCommitHashes.length > 0 &&
+        !importPairs.has(`${pair.fileA}|${pair.fileB}`)
+    )
+    .slice(0, MAX_HIDDEN_COUPLING_FINDINGS);
+
+  return qualifying.map((pair) => {
+    const gitEv: GitEvidence = {
+      source: "git",
+      commits: pair.sharedCommitHashes,
+      summary: `${pair.sharedCommits} shared non-bulk commits between ${pair.fileA} (${pair.totalCommitsA} commits) and ${pair.fileB} (${pair.totalCommitsB} commits)`
+    };
+    const metricEv: MetricEvidence = {
+      source: "metric",
+      name: "co-change-jaccard",
+      value: pair.jaccard,
+      threshold: MIN_HIDDEN_COUPLING_JACCARD
+    };
+
+    return createFinding({
+      id: `hidden-coupling:${pair.fileA}|${pair.fileB}`,
+      kind: "hidden-coupling",
+      claim: `Co-change pair without import edge: ${pair.fileA} and ${pair.fileB} changed together in ${pair.sharedCommits} commits (Jaccard=${pair.jaccard}, folderDistance=${pair.folderDistance})`,
+      confidence: "confirmed",
+      confidenceReason:
+        "Confirmed from Git commit history and verified absence of a static import edge in either direction; whether this reflects hidden architectural coupling or coincidental feature edits is a possible interpretation.",
+      evidence: [gitEv, metricEv],
+      relations: [
+        {
+          fromFile: pair.fileA,
+          toFile: pair.fileB,
+          kind: "co-changes"
+        }
+      ]
+    });
+  });
+}
+
+function attachImpactAndHistoryToFindings(
+  findings: readonly Finding[],
+  graph: DependencyGraph,
+  gitStats: Record<string, FileGitStats>
+): Finding[] {
+  const edgeView = {
+    files: graph.files,
+    symbols: graph.symbols,
+    edges: graph.edges,
+    callResolutionNote: graph.callResolutionNote
+  };
+  const impactCache = new Map<string, FindingImpactSummary>();
+
+  function getFileImpactSummary(file: string): FindingImpactSummary | null {
+    const cached = impactCache.get(file);
+    if (cached) {
+      return cached;
+    }
+    try {
+      const res = analyzeImpact(edgeView, file, { mode: "file", maxResults: 50 });
+      const summary: FindingImpactSummary = {
+        dependentFilesCount: res.dependents.length,
+        samplePaths: res.dependents.slice(0, 3).map((d) => d.path)
+      };
+      impactCache.set(file, summary);
+      return summary;
+    } catch {
+      return null;
+    }
+  }
+
+  return findings.map((f) => {
+    const primaryFile = f.evidence.find((e) => e.file)?.file;
+    if (!primaryFile) {
+      return f;
+    }
+    const stats = gitStats[primaryFile];
+    const history =
+      f.history ??
+      (stats && stats.commitCount > 0
+        ? {
+            commits: stats.commitCount,
+            authors: stats.authors,
+            lastChangedAt: stats.lastChangedAt,
+            churn: stats.churn
+          }
+        : null);
+    const impact = f.impact ?? getFileImpactSummary(primaryFile);
+
+    return {
+      ...f,
+      history,
+      impact
+    };
+  });
+}
+
+export interface BuildFindingsResult {
   findings: Finding[];
   excludedPackageEntryExportsCount: number;
   runtimeCycleSccs: number;
   typeOnlyCycleSccs: number;
 }
 
-export function buildStaticFindings(graph: DependencyGraph): StaticFindingsResult {
+export function buildStaticFindings(graph: DependencyGraph): BuildFindingsResult {
   const cycleRes = buildCycleFindings(graph.cycles);
   const unusedRes = buildUnusedExportFindings(graph);
   const complexityFindings = buildHighComplexityFindings(graph);
@@ -516,5 +776,32 @@ export function buildStaticFindings(graph: DependencyGraph): StaticFindingsResul
     excludedPackageEntryExportsCount: unusedRes.excludedPackageEntryExportsCount,
     runtimeCycleSccs: cycleRes.runtimeCycleSccs,
     typeOnlyCycleSccs: cycleRes.typeOnlyCycleSccs
+  };
+}
+
+export function buildAllFindings(
+  graph: DependencyGraph,
+  gitStats: Record<string, FileGitStats>,
+  coChanges: readonly CoChangePair[]
+): BuildFindingsResult {
+  const staticRes = buildStaticFindings(graph);
+  const hotspotFindings = buildHotspotFindings(graph, gitStats);
+  const couplingFindings = buildHiddenCouplingFindings(graph, coChanges);
+
+  const combined = [
+    ...staticRes.findings,
+    ...hotspotFindings,
+    ...couplingFindings
+  ].sort(
+    (a, b) =>
+      compareStringsDeterministic(a.kind, b.kind) ||
+      compareStringsDeterministic(a.id, b.id)
+  );
+
+  return {
+    findings: attachImpactAndHistoryToFindings(combined, graph, gitStats),
+    excludedPackageEntryExportsCount: staticRes.excludedPackageEntryExportsCount,
+    runtimeCycleSccs: staticRes.runtimeCycleSccs,
+    typeOnlyCycleSccs: staticRes.typeOnlyCycleSccs
   };
 }

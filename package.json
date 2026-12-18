@@ -7,8 +7,10 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build -w @code-archaeologist/engine && npm run build -w @code-archaeologist/cli && npm run build -w @code-archaeologist/server --if-present && npm run build -w @code-archaeologist/web --if-present",
     "test": "vitest run",
+    "test:full": "vitest run --config vitest.full.config.ts",
+    "cli": "node packages/cli/dist/cli.js",
     "fetch-demos": "node scripts/fetch-demo-targets.mjs",
     "spike:express": "npm run build -w @code-archaeologist/engine && node packages/engine/dist/spike.js demo-targets/express"
   },

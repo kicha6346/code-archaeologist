@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -51,12 +50,11 @@ describe("evidence model and static findings (Phase C)", () => {
     ).toThrow(/invalid endLine/);
   });
 
-  it("detects exact runtime cycles, type-only cycles, excluded entry exports, unused exports, and complexity on cycles-and-exports", () => {
+  it("detects exact runtime cycles, type-only cycles, excluded entry exports, unused exports, and top-10% complexity", () => {
     const fixturePath = resolve(REPO_ROOT, "fixtures/cycles-and-exports");
     const run1 = analyzeRepositoryStatic(fixturePath, { analyzedAt: FIXED_TIMESTAMP });
     const run2 = analyzeRepositoryStatic(fixturePath, { analyzedAt: FIXED_TIMESTAMP });
 
-    // Deterministic output across repeated runs
     expect(run1).toEqual(run2);
     expect(verifyAnalysisInvariants(run1, fixturePath)).toMatchObject({
       valid: true,
@@ -79,6 +77,7 @@ describe("evidence model and static findings (Phase C)", () => {
         { source: "code", file: "src/rt-b.ts", startLine: 1, endLine: 1 }
       ]
     });
+    expect(runtimeCycle?.confidenceReason).toContain("possible");
     expect(typeCycle).toMatchObject({
       confidence: "confirmed"
     });
@@ -95,58 +94,21 @@ describe("evidence model and static findings (Phase C)", () => {
       expect(f.confidence).toBe("possible");
     }
 
+    // Top 10% of 8 source files = ceil(0.8) = 1 -> src/complex.ts
     const complexityFindings = run1.findings.filter((f) => f.kind === "high-complexity");
     expect(complexityFindings).toHaveLength(1);
     expect(complexityFindings[0]).toMatchObject({
       id: "high-complexity:src/complex.ts",
-      confidence: "possible"
+      confidence: "confirmed"
     });
     expect(complexityFindings[0]?.evidence[0]).toMatchObject({
       source: "metric",
       file: "src/complex.ts",
-      name: "branch-complexity",
+      name: "branch-complexity-top-10pct",
       value: 21,
-      threshold: 20
+      threshold: 21
     });
+    // Raw complexity metric is kept on every FileNode in the data.
+    expect(run1.files.every((f) => f.complexity >= 1)).toBe(true);
   });
-
-  const expressDir = resolve(REPO_ROOT, "demo-targets/express");
-  it.skipIf(!existsSync(expressDir))(
-    "satisfies evidence invariants and deterministic output on full demo-targets/express",
-    { timeout: 30_000 },
-    () => {
-      const run1 = analyzeRepositoryStatic(expressDir, { analyzedAt: FIXED_TIMESTAMP });
-      const run2 = analyzeRepositoryStatic(expressDir, { analyzedAt: FIXED_TIMESTAMP });
-      expect(run1).toEqual(run2);
-
-      const invariants = verifyAnalysisInvariants(run1, expressDir);
-      expect(invariants.valid).toBe(true);
-      expect(invariants.errors).toEqual([]);
-      expect(invariants.checkedFindings).toBe(run1.findings.length);
-      expect(run1.stats.excludedPackageEntryExportsCount).toBeGreaterThan(0);
-    }
-  );
-
-  const honoDir = resolve(REPO_ROOT, "demo-targets/hono");
-  it.skipIf(!existsSync(honoDir))(
-    "satisfies evidence invariants, .d.ts warning, and deterministic output on full demo-targets/hono",
-    { timeout: 45_000 },
-    () => {
-      const run1 = analyzeRepositoryStatic(honoDir, { analyzedAt: FIXED_TIMESTAMP });
-      const run2 = analyzeRepositoryStatic(honoDir, { analyzedAt: FIXED_TIMESTAMP });
-      expect(run1).toEqual(run2);
-
-      const invariants = verifyAnalysisInvariants(run1, honoDir);
-      expect(invariants.valid).toBe(true);
-      expect(invariants.errors).toEqual([]);
-      expect(invariants.checkedFindings).toBe(run1.findings.length);
-      expect(run1.stats.excludedPackageEntryExportsCount).toBeGreaterThan(0);
-      expect(run1.warnings).toContainEqual(
-        expect.objectContaining({
-          code: "DECLARATION_FILE_SKIPPED",
-          file: "adapters/deno/src/deno.d.ts"
-        })
-      );
-    }
-  );
 });

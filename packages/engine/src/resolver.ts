@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { dirname, join, posix, resolve } from "node:path";
 import ts from "typescript";
@@ -253,59 +253,145 @@ export function loadPackageEntryConfig(
   const exportSubpathTargets = new Map<string, string>();
   let packageName: string | null = null;
 
-  const pkgPath = join(repoPath, "package.json");
-  if (existsSync(pkgPath)) {
+  const packageDirs: Array<{ relDir: string; absPkgPath: string }> = [
+    { relDir: ".", absPkgPath: join(repoPath, "package.json") }
+  ];
+
+  // Also include immediate sub-package manifests in monorepo layouts (e.g. packages/*, adapters/*)
+  for (const parentFolder of ["packages", "adapters"]) {
+    const parentAbs = join(repoPath, parentFolder);
+    if (!existsSync(parentAbs)) {
+      continue;
+    }
     try {
-      const raw = JSON.parse(readFileSync(pkgPath, "utf8")) as Record<string, unknown>;
-      if (typeof raw.name === "string" && raw.name.trim().length > 0) {
+      const entries = readdirSync(parentAbs, { withFileTypes: true }).sort((a, b) =>
+        compareStringsDeterministic(a.name, b.name)
+      );
+      for (const entry of entries) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+        const subPkg = join(parentAbs, entry.name, "package.json");
+        if (existsSync(subPkg)) {
+          packageDirs.push({
+            relDir: `${parentFolder}/${entry.name}`,
+            absPkgPath: subPkg
+          });
+        }
+      }
+    } catch {
+      // Ignore unreadable workspace directories
+    }
+  }
+
+  for (const pkgEntry of packageDirs) {
+    if (!existsSync(pkgEntry.absPkgPath)) {
+      continue;
+    }
+    const relLabel =
+      pkgEntry.relDir === "." ? "package.json" : `${pkgEntry.relDir}/package.json`;
+    const prefixTarget = (rawTarget: string): string => {
+      if (pkgEntry.relDir === ".") {
+        return rawTarget;
+      }
+      const stripped = rawTarget.replace(/^\.\//, "");
+      return `${pkgEntry.relDir}/${stripped}`;
+    };
+
+    try {
+      const raw = JSON.parse(readFileSync(pkgEntry.absPkgPath, "utf8")) as Record<string, unknown>;
+      if (pkgEntry.relDir === "." && typeof raw.name === "string" && raw.name.trim().length > 0) {
         packageName = raw.name.trim();
       }
+
+      const localEntryCountBefore = entryPoints.size;
 
       for (const field of ["main", "module"] as const) {
         const val = raw[field];
         if (typeof val === "string") {
-          const resolved = mapBuildPathToSource(val, tsInfo.outDir, tsInfo.rootDir, fileSet);
+          const resolved = mapBuildPathToSource(
+            prefixTarget(val),
+            tsInfo.outDir,
+            tsInfo.rootDir,
+            fileSet
+          );
           if (resolved && !entryPoints.has(resolved)) {
-            entryPoints.set(resolved, `package.json ${field}`);
+            entryPoints.set(resolved, `${relLabel} ${field}`);
           }
         }
       }
 
       if (typeof raw.bin === "string") {
-        const resolved = mapBuildPathToSource(raw.bin, tsInfo.outDir, tsInfo.rootDir, fileSet);
+        const resolved = mapBuildPathToSource(
+          prefixTarget(raw.bin),
+          tsInfo.outDir,
+          tsInfo.rootDir,
+          fileSet
+        );
         if (resolved && !entryPoints.has(resolved)) {
-          entryPoints.set(resolved, "package.json bin");
+          entryPoints.set(resolved, `${relLabel} bin`);
         }
       } else if (raw.bin && typeof raw.bin === "object") {
         for (const binTarget of Object.values(raw.bin as Record<string, unknown>)) {
           if (typeof binTarget === "string") {
             const resolved = mapBuildPathToSource(
-              binTarget,
+              prefixTarget(binTarget),
               tsInfo.outDir,
               tsInfo.rootDir,
               fileSet
             );
             if (resolved && !entryPoints.has(resolved)) {
-              entryPoints.set(resolved, "package.json bin");
+              entryPoints.set(resolved, `${relLabel} bin`);
             }
           }
         }
       }
 
       if (raw.exports !== undefined) {
+        const subEntries = new Map<string, string>();
+        const subTargets = new Map<string, string>();
+        const prefixValue = (v: unknown): unknown => {
+          if (typeof v === "string") {
+            return prefixTarget(v);
+          }
+          if (Array.isArray(v)) {
+            return v.map(prefixValue);
+          }
+          if (v && typeof v === "object") {
+            const out: Record<string, unknown> = {};
+            for (const [k, nv] of Object.entries(v as Record<string, unknown>)) {
+              out[k] = prefixValue(nv);
+            }
+            return out;
+          }
+          return v;
+        };
         collectExportTargets(
-          raw.exports,
+          prefixValue(raw.exports),
           ".",
           tsInfo.outDir,
           tsInfo.rootDir,
           fileSet,
-          entryPoints,
-          exportSubpathTargets
+          subEntries,
+          subTargets
         );
+        for (const [file, reason] of subEntries) {
+          if (!entryPoints.has(file)) {
+            entryPoints.set(
+              file,
+              pkgEntry.relDir === "." ? reason : `${relLabel} ${reason.replace("package.json ", "")}`
+            );
+          }
+        }
+        if (pkgEntry.relDir === ".") {
+          for (const [sub, target] of subTargets) {
+            exportSubpathTargets.set(sub, target);
+          }
+        }
       }
 
-      // Node defaults to index.js when package.json omits main and exports.
-      if (entryPoints.size === 0) {
+      // Node defaults to index.js when root package.json omits main and exports.
+      if (pkgEntry.relDir === "." && entryPoints.size === localEntryCountBefore) {
         for (const fallback of ["index.js", "index.ts", "src/index.ts", "src/index.js"]) {
           if (fileSet.has(fallback)) {
             entryPoints.set(fallback, "package.json default index");
@@ -316,7 +402,7 @@ export function loadPackageEntryConfig(
     } catch (error) {
       warnings.push({
         code: "PACKAGE_JSON_PARSE_ERROR",
-        file: "package.json",
+        file: relLabel,
         message: error instanceof Error ? error.message : String(error)
       });
     }

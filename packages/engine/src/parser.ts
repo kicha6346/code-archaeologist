@@ -355,8 +355,8 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
     // 4. Functions
     if (ts.isFunctionDeclaration(node)) {
       const line = getLineNumber(sourceFile, node.getStart(sourceFile));
-      const exported = hasExportModifier(node);
-      const isDefault = hasDefaultModifier(node);
+      const exported = ts.isSourceFile(node.parent) && hasExportModifier(node);
+      const isDefault = ts.isSourceFile(node.parent) && hasDefaultModifier(node);
       const name = node.name?.text ?? (isDefault ? "default" : "<anonymous>");
 
       recordSymbol(name, "function", node, exported);
@@ -380,8 +380,8 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
     // 5. Classes and methods
     if (ts.isClassDeclaration(node)) {
       const line = getLineNumber(sourceFile, node.getStart(sourceFile));
-      const exported = hasExportModifier(node);
-      const isDefault = hasDefaultModifier(node);
+      const exported = ts.isSourceFile(node.parent) && hasExportModifier(node);
+      const isDefault = ts.isSourceFile(node.parent) && hasDefaultModifier(node);
       const className = node.name?.text ?? (isDefault ? "default" : "<anonymous>");
 
       recordSymbol(className, "class", node, exported);
@@ -414,8 +414,9 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
       return;
     }
 
-    // 6. Exported TypeScript interfaces / type aliases / enums
+    // 6. Exported TypeScript interfaces / type aliases / enums (module top-level only, not namespace members)
     if (
+      ts.isSourceFile(node.parent) &&
       (ts.isInterfaceDeclaration(node) ||
         ts.isTypeAliasDeclaration(node) ||
         ts.isEnumDeclaration(node)) &&
@@ -433,8 +434,8 @@ export function parseSourceFile(file: ScannedFile): ParseFileOutput {
 
     // 7. Variable statements (exported variables, top-level arrow/function expressions)
     if (ts.isVariableStatement(node)) {
-      const exported = hasExportModifier(node);
       const isTopLevel = ts.isSourceFile(node.parent);
+      const exported = isTopLevel && hasExportModifier(node);
       const line = getLineNumber(sourceFile, node.getStart(sourceFile));
 
       for (const decl of node.declarationList.declarations) {
